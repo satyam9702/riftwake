@@ -1244,3 +1244,156 @@ kbd {
     font-size: 30px;
   }
 }
+#track {
+  position: absolute;
+  right: var(--inset);
+  top: 155px;
+  border-color: #6bd8e98a;
+  color: var(--mint);
+  background: #061c2de6;
+}
+#track[aria-pressed='true'] {
+  color: #ffcf8e;
+  border-color: #ffb96d;
+  background: #36251bea;
+}
+.touch #stick {
+  width: clamp(104px, 30vh, 158px);
+  bottom: max(6vh, env(safe-area-inset-bottom));
+  left: calc(48px + var(--inset));
+  background: radial-gradient(circle, #6edfff29 0 8%, #051928b3 9% 57%, #3474984d 58% 60%, #14263caa 61%);
+  box-shadow: inset 0 0 15px #7deaff24;
+}
+#stick i {
+  background: radial-gradient(circle, #d3ffffcc, #53b1cbcc);
+  border: 2px solid var(--mint);
+  pointer-events: none;
+}
+#thrust {
+  width: 35px;
+  left: calc(var(--inset) + 3px);
+}
+.touch [data-hold] {
+  --ring: var(--mint);
+  --fill: 100%;
+  width: clamp(62px, 17.6vh, 82px);
+  height: auto;
+  aspect-ratio: 1;
+  padding: 0;
+  gap: 3px;
+  flex-direction: column;
+  color: #ccefff;
+  border-color: #7ec9e86b;
+  background: #06192bce;
+  letter-spacing: 0.055em;
+  text-shadow: 0 1px 2px #000;
+}
+.touch [data-hold]::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: 100%;
+  pointer-events: none;
+  background: conic-gradient(var(--ring) var(--fill), transparent 0);
+  mask: radial-gradient(closest-side, transparent 90%, black 93%);
+}
+.touch [data-hold].held {
+  box-shadow:
+    0 0 24px #40d8fe75,
+    inset 0 0 14px #54dbff73;
+  filter: brightness(1.4);
+}
+.touch [data-hold='fire'] {
+  width: clamp(78px, 22.5vh, 104px);
+  bottom: 7vh;
+  right: calc(7px + var(--inset));
+  background: radial-gradient(circle, #196579ec, #0a2a40ed);
+  font-size: 15px;
+  color: white;
+}
+#boost {
+  right: calc(var(--inset) + clamp(47px, 13vh, 65px));
+  bottom: calc(7vh + clamp(80px, 23vh, 107px));
+}
+#boost.low {
+  --ring: #ffa15b;
+}
+#missile {
+  right: calc(var(--inset) + clamp(97px, 26vh, 125px));
+  bottom: 5vh;
+  --ring: #98b2c6;
+}
+#missile.locked {
+  --ring: #ffbd6a;
+  color: #ffdaa0;
+  background: #40281cde;
+}
+#boost svg,
+#missile svg {
+  width: 21px;
+  height: 21px;
+}
+@media (max-width: 1020px), (max-height: 560px) {
+  #track {
+    top: 105px;
+    font-size: 14px;
+    min-height: 38px;
+    padding: 0.45em 0.76em;
+  }
+  #return {
+    min-height: 38px;
+  }
+  #systems {
+    min-height: 37px;
+  }
+  #hud:has(#flight:not([hidden])) #flash {
+    top: 62px;
+    bottom: auto;
+    max-width: 48vw;
+    text-align: center;
+    white-space: normal;
+  }
+  #hud:has(#flight:not([hidden])) #flash:empty {
+    display: none;
+  }
+  .touch .zooms {
+    gap: 4px;
+  }
+  .touch .zooms button {
+    width: 40px;
+    height: 40px;
+  }
+}
+@media (max-width: 740px), (max-height: 345px) {
+  .touch [data-hold] {
+    width: 54px;
+    font-size: 11px;
+  }
+  .touch [data-hold='fire'] {
+    width: 70px;
+    right: var(--inset);
+  }
+  #missile {
+    right: calc(var(--inset) + 77px);
+  }
+  #boost {
+    bottom: calc(7vh + 69px);
+    right: calc(40px + var(--inset));
+  }
+  .touch #stick {
+    width: 93px;
+    left: calc(40px + var(--inset));
+  }
+  .touch #weapons,
+  .touch .pilotdata {
+    font-size: 10px;
+    min-width: 110px;
+    padding: 4px;
+  }
+  #hud:has(#flight:not([hidden])) #flash {
+    max-width: 45vw;
+  }
+  .touch .zooms {
+    top: 33%;
+  }
+}

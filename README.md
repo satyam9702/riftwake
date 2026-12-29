@@ -9,21 +9,30 @@ Use a WebGL 2 browser with hardware acceleration. Rotate a phone to landscape. I
 | Command | Desktop | Touch |
 |---|---|---|
 | Select Alpha, Bravo or Frigates | 1, 2, 3 or click a group | Tap a group |
+| Center on a squadron | Press its number twice or double-click the card | Double-tap the card |
+| Engage, defend carrier, regroup | E, D, G | Engage, Defend, Regroup |
+| Pick a dreadnought system | X | Systems |
 | Choose a specific fighter | Click a fighter | Tap a fighter |
 | Attack, move or defend a ship | Right-click target or empty space | Tap enemy, empty space or carrier |
 | Center on a ship | Double-click | Double-tap |
 | Orbit and zoom | Drag and scroll | Drag and pinch |
+| Pan the fleet view | Shift-drag or middle drag | Two-finger drag |
+| Reset the fleet view | C | Center button |
 | Freeze the battle to issue orders | Space | Pause |
 | Take the controls | F | Pilot |
-| Steer | Mouse position or arrows | Left stick |
+| Steer | Mouse position, arrows or A/D for turns | Left stick |
+| Track a target | T or choose a target in Systems | Track, tap an enemy or choose a target in Systems |
+| Release tracking | T or steer with keys | Release or move the stick |
 | Throttle | W and S | Left slider |
-| Fire plasma | Hold left button | Hold Fire |
-| Launch a guided missile | Right button while locked | Missile while locked |
+| Fire plasma | Left button or J | Fire |
+| Launch a guided missile | Right button or E while locked | Missile while locked |
 | Boost | Shift | Boost |
-| Return to command | Tab | Fleet |
+| Return to command | Tab or F | Fleet |
 | Options | Escape | Gear |
 
-Let Alpha screen the carrier until the bombers are down, then send Alpha forward with Engage. The frigates draw turret fire at close range. Tap a generator in the objective strip to attack it with the selected group, or to mark it during flight. A shielded dreadnought order redirects allies to the nearest generator. Its siege cannon fires every 80 seconds. Pull back after taking damage to let shields recharge. Fighters that survive a return to command rejoin their current orders.
+Tracking turns the fighter toward the selected enemy and slows it on approach. Boost overrides the speed limit. For automatic plasma fire, set **Auto-fire plasma** to **On lock** in Settings. This option starts off. Missiles always require a manual launch.
+
+Let Alpha screen the carrier until the bombers are down, then send Alpha forward with Engage. The frigates draw turret fire at close range. Tap a generator in the objective strip to attack it with the selected group, or to track it during flight. A shielded dreadnought order redirects allies to the nearest generator. Its siege cannon fires every 80 seconds. Pull back after taking damage to let shields recharge. Fighters that survive a return to command rejoin their current orders.
 
 ## Run locally
 
@@ -43,6 +52,6 @@ Ship geometry and reduced-detail variants are original Blender models generated 
 
 ## Dreadnought systems
 
-Choose **Systems** to freeze the battle while picking an attack order for the selected squadron, or mark a target while flying. A disabled engine cluster halts the patrol. The launchers fire guided missiles at nearby attackers every 18 seconds. The hangar launches an interceptor every 100 seconds up to four times. Radar loss reduces enemy accuracy and rate of fire. Destroying both shield generators exposes the hull and reactor. A reactor kill removes 40% of maximum hull health.
+Choose **Systems** to freeze the battle while picking an attack order for the selected squadron, or track a target while flying. A disabled engine cluster halts the patrol. The launchers fire guided missiles at nearby attackers every 18 seconds. The hangar launches an interceptor every 100 seconds up to four times. Radar loss reduces enemy accuracy and rate of fire. Destroying both shield generators exposes the hull and reactor. A reactor kill removes 40% of maximum hull health.
 
 A **20-second** warning precedes every siege shot. Use the amber alert to target the glowing conduit. Destroy it before launch to cancel the incoming strike. It reopens during the next cycle. The report counts successful interceptions.

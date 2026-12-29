@@ -40,6 +40,9 @@ async function scenario(mobile) {
     assert.equal(await p.getAttribute('[data-action=sound]', 'aria-pressed'), 'false')
     await click('#menu [data-action=settings]')
     await p.selectOption('#quality', 'Auto')
+    await p.selectOption('#autoFire', 'yes')
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('riftwake-v1')).autoFire), true)
+    await p.selectOption('#autoFire', 'no')
     await click('#close')
     await ss('start')
     // Capture the live instance inside the test tab only, leaving the app API private.
@@ -80,6 +83,9 @@ async function scenario(mobile) {
     if (mobile) await click('[data-action=fly]')
     else await p.keyboard.press('f')
     await wait('#return')
+    if (mobile) await click('#track')
+    else await p.keyboard.press('t')
+    await p.waitForFunction(() => window.testSession.tracking)
     await p.waitForTimeout(1300)
     await ss('flight')
     if (mobile) {
@@ -97,8 +103,12 @@ async function scenario(mobile) {
       await cd.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points })
       await p.waitForFunction(() => window.sawSteer && window.sawBoost && window.sawFire)
       await cd.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      assert.equal(await p.evaluate(() => window.testSession.tracking), false)
       await click('#return')
     } else {
+      await p.keyboard.down('a')
+      await p.waitForFunction(() => !window.testSession.tracking)
+      await p.keyboard.up('a')
       await p.mouse.move(930, 388)
       await p.keyboard.down('Shift')
       await p.mouse.down()
@@ -159,7 +169,7 @@ async function scenario(mobile) {
   }
 }
 try {
-  for (const mobile of [false, true]) await scenario(mobile)
+  for (const mobile of [true, false]) await scenario(mobile)
 } finally {
   await browser.close()
   await server.close()

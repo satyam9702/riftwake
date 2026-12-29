@@ -1,9 +1,12 @@
+import { steering } from './controls.ts'
 import { descriptions, Battle, Ship, STEP, groups, neutral, clamp, type Wing } from './battle.ts'
 import { HUD, el, icon, timestamp } from './hud.ts'
 import { AudioBus } from './audio.ts'
 import type { View } from './view.ts'
 
-const touch = matchMedia('(pointer:coarse)').matches || navigator.maxTouchPoints > 0
+let touch =
+  matchMedia('(pointer:coarse)').matches ||
+  (navigator.maxTouchPoints > 0 && !matchMedia('(pointer:fine)').matches)
 document.body.classList.toggle('touch', touch)
 const hud = new HUD(),
   audio = new AudioBus()
@@ -21,6 +24,7 @@ const saved = {
   mute: false,
   quality: 'Auto',
   sensitivity: 1,
+  autoFire: false,
   stats: { best: 0, wins: 0, battles: 0, damage: 0, lost: 0 } as Stats,
 }
 try {
@@ -69,12 +73,21 @@ let intro = 0,
   elapsed = 0,
   frames = 0,
   loading = false
+let joystick = { x: 0, y: 0 },
+  stickPointer: number | undefined
+const held = new Set<string>()
+let queuedFire = false,
+  queuedMissile = false
 const keys = new Set<string>(),
   pointers = new Map<number, { x: number; y: number; dragged: boolean }>()
 const rotated = () => innerWidth < innerHeight
 const playing = () => state === 'battle' && modal.hidden && !rotated()
 function clear() {
   keys.clear()
+  held.clear()
+  joystick = { x: 0, y: 0 }
+  stickPointer = undefined
+  queuedFire = queuedMissile = false
   pointers.clear()
   controls = neutral()
   hud.mouse.x = -1
@@ -112,13 +125,14 @@ function setMode(p?: Ship) {
   clear()
   b.fly(p)
   if (p) {
+    el('fireLabel').textContent = saved.autoFire ? 'Auto' : 'Fire'
     select(p.wing!, p)
     pause(false)
     el<HTMLInputElement>('thrust').value = '44'
     hud.notify(
       touch
-        ? 'Steer left · Hold Fire when locked'
-        : 'Mouse to steer · W/S throttle · Hold click to fire · Tab returns',
+        ? 'Tap an enemy to track · Steer to disengage'
+        : 'Mouse or arrows to steer · T to track · Tab returns',
       4,
     )
   } else hud.notify('Fleet command restored', 1.6)
@@ -135,8 +149,10 @@ function order(target: Ship) {
     return
   }
   if (b.pilot) {
-    b.priority = target
-    hud.notify('Guidance · ' + target.name)
+    if (target === b.dread && b.shielded) target = b.gens.find((g) => g.alive)!
+    b.track(target)
+    hud.mouse.x = -1
+    hud.notify('Tracking · ' + target.name, 1.3)
     return
   }
   b.command(wing, { type: target.enemy ? 'Attack' : 'Defend', target })
@@ -286,6 +302,9 @@ function show(kind: string) {
       '<label class="row">Flight sensitivity<input id="sense" type="range" min="0.4" max="1.8" step="0.1" value="' +
       saved.sensitivity +
       '"></label>' +
+      '<label class="row">Auto-fire plasma<select id="autoFire"><option value="no">Off</option><option value="yes" ' +
+      (saved.autoFire ? 'selected' : '') +
+      '>On lock</option></select></label>' +
       '<label class="row">Graphics<select id="quality">' +
       ['Auto', 'Performance', 'Cinematic']
         .map((q) => '<option ' + (saved.quality === q ? 'selected' : '') + '>' + q + '</option>')
@@ -315,15 +334,15 @@ function show(kind: string) {
           'Drag / scroll',
           'Space',
           'F',
-          'Mouse or arrows',
+          'Mouse / arrows / A D',
           'W / S',
-          'Left / right click',
+          'LMB / RMB or J / E',
           'Shift',
           'Tab',
         ]
     html =
       '<div class="guide-head"><small>Field manual</small><h2 id="modalName">Controls</h2></div>' +
-      '<p>Stop the bombers, then send all three groups forward. Destroy both generators to breach the dreadnought. Use Systems to target weak points. Every 80 seconds the siege cannon fires. Tap Target conduit during the 20-second charge to send your group or mark it for flight.</p>' +
+      '<p>Stop the bombers, then send all three groups forward. Destroy both generators to breach the dreadnought. Use Systems to target weak points. Every 80 seconds the siege cannon fires. Tap Target conduit during the 20-second charge to send your group or track it in flight.</p>' +
       '<div class="guide"><section><small>Fleet command</small>' +
       ['Select group', 'Move / attack', 'Orbit / zoom', 'Tactical pause', 'Pilot fighter']
         .map((k, i) => row(k, nav[i]))
@@ -333,7 +352,11 @@ function show(kind: string) {
         .map((k, i) => row(k, nav[i + 5]))
         .join('') +
       '</section></div>' +
-      '<p>Select a fighter directly to pilot it. Your wing follows its orders while you fly. Follow the amber marker and aim toward an enemy for missile lock.</p>' +
+      '<p>' +
+      (touch
+        ? 'Tap an enemy to track it. Move the stick to disengage. Drag two fingers to pan in command. Double-tap a squadron card to focus.'
+        : 'T toggles tracking. Arrows override tracking. Shift-drag to pan. Press a squadron number twice to focus. E engages, D defends, G regroups and C resets the fleet view. X opens Systems.') +
+      ' Enable auto-fire in Settings to fire plasma on lock.</p>' +
       actions(button(previous === 'settings' ? 'settings' : 'close', 'Got it', true))
   } else if (kind === 'report') {
     const loss = b.ships.filter((s) => !s.alive && !s.enemy).length,
@@ -379,6 +402,11 @@ function show(kind: string) {
       saved.sensitivity = +(e.target as HTMLInputElement).value
       store()
     }
+    el<HTMLSelectElement>('autoFire').onchange = (e) => {
+      saved.autoFire = (e.target as HTMLSelectElement).value === 'yes'
+      el('fireLabel').textContent = saved.autoFire ? 'Auto' : 'Fire'
+      store()
+    }
     el<HTMLSelectElement>('quality').onchange = (e) => {
       saved.quality = (e.target as HTMLSelectElement).value
       quality()
@@ -415,7 +443,11 @@ function action(a: string) {
   else if (a === 'close' && dialog !== 'report') closeDialog()
   else if (['help', 'settings', 'restart', 'quit'].includes(a)) show(a)
   else if (playing()) {
-    if (a === 'systems') show('systems')
+    if (a === 'track' && b.pilot) {
+      if (b.tracking) b.stopTracking()
+      else b.track()
+      hud.mouse.x = -1
+    } else if (a === 'systems') show('systems')
     else if (a === 'pause') pause(!paused)
     else if (a === 'fleet') setMode()
     else if (!b.pilot) {
@@ -453,6 +485,18 @@ function action(a: string) {
     }
   }
 }
+let lastWing: Wing | undefined,
+  lastSelect = 0
+function chooseWing(group: Wing) {
+  const now = performance.now()
+  if (!b.members(group).length) return
+  const center = group === lastWing && now - lastSelect < 410
+  select(group)
+  if (center && chosen) focus(chosen)
+  lastWing = group
+  lastSelect = center ? 0 : now
+  hud.notify(group + (center ? ' · Camera centered' : ' selected · Choose a target or destination'), 1.3)
+}
 document.addEventListener('click', (e) => {
   const node = (e.target as HTMLElement).closest('button')
   if (!node) return
@@ -462,8 +506,7 @@ document.addEventListener('click', (e) => {
   if (node.dataset.action) action(node.dataset.action)
   if (node.dataset.wing && playing()) {
     const group = node.dataset.wing as Wing
-    select(group)
-    hud.notify(group + ' selected · Choose a target or destination', 1.65)
+    chooseWing(group)
   }
   if (node.dataset.target && dialog === 'systems') closeDialog()
   if (node.dataset.target) order(b.ships[Number(node.dataset.target)])
@@ -486,13 +529,21 @@ window.addEventListener('keydown', (e) => {
   if (k === 'Tab' || k === 'Space' || k.startsWith('Arrow')) e.preventDefault()
   if (e.repeat) return
   keys.add(k)
+  if (k === 'KeyX') action('systems')
   if (k === 'Escape') show('settings')
   if (k === 'Space') action('pause')
   if (b.pilot) {
+    if (k === 'KeyT') action('track')
+    if (k === 'KeyJ') queuedFire = true
+    if (k === 'KeyE') queuedMissile = true
     if (k === 'Tab' || k === 'KeyF') setMode()
   } else {
+    if (k === 'KeyG') action('regroup')
+    if (k === 'KeyD') action('defend')
+    if (k === 'KeyE') action('engage')
+    if (k === 'KeyC') action('home')
     if (k === 'KeyF') action('fly')
-    if (['Digit1', 'Digit2', 'Digit3'].includes(k)) select(groups[Number(k.slice(-1)) - 1])
+    if (['Digit1', 'Digit2', 'Digit3'].includes(k)) chooseWing(groups[Number(k.slice(-1)) - 1])
   }
 })
 window.addEventListener('keyup', (e) => keys.delete(e.code))
@@ -524,71 +575,105 @@ overlay.addEventListener(
   },
   { passive: false },
 )
+function pan(dx: number, dy: number) {
+  const scale = (v.distance / innerHeight) * 1.06
+  const a = v.yaw,
+    sz = dy / Math.max(0.48, Math.sin(v.tilt))
+  v.point.x -= scale * (Math.cos(a) * dx + Math.sin(a) * sz)
+  v.point.z -= scale * (-Math.sin(a) * dx + Math.cos(a) * sz)
+  v.point.clampLength(0, 950)
+}
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (e.pointerType !== 'touch' && e.pointerType !== 'mouse') return
+    const useTouch = e.pointerType === 'touch'
+    if (touch !== useTouch) {
+      clear()
+      touch = useTouch
+      hud.touch = touch
+      document.body.classList.toggle('touch', touch)
+    }
+  },
+  true,
+)
+function weaponPress(key: string) {
+  held.add(key)
+  if (key === 'fire') queuedFire = true
+  if (key === 'missile') {
+    queuedMissile = true
+    if (!b.lock && !b.pilot?.missile) hud.notify('Aim toward an enemy for missile lock', 1)
+  }
+}
 overlay.addEventListener('pointerdown', (e) => {
   if (!playing()) return
   overlay.setPointerCapture(e.pointerId)
-  if (b.pilot) {
-    if (e.button === 0) controls.fire = true
-    if (e.button === 2) controls.missile = true
-    return
-  }
-  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, dragged: false })
+  if (b.pilot && e.pointerType === 'mouse') return
+  if (pointers.size) for (const p of pointers.values()) p.dragged = true
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, dragged: pointers.size > 0 })
 })
 overlay.addEventListener('pointermove', (e) => {
   if (!playing()) return
   const { clientX: x, clientY: y } = e
-  if (e.pointerType === 'mouse') {
-    hud.mouse = { x, y }
-    if (b.pilot) {
-      controls.fire = !!(e.buttons & 1)
-      controls.missile = !!(e.buttons & 2)
-    }
-  }
+  if (e.pointerType === 'mouse' && !b.tracking) hud.mouse = { x, y }
   const p = pointers.get(e.pointerId)
-  if (!p || b.pilot) return
+  if (!p) return
   const dx = x - p.x,
     dy = y - p.y
-  if (pointers.size > 1) {
-    const r = [...pointers.values()].find((r) => r !== p)!
+  if (pointers.size > 1 && !b.pilot) {
+    const r = [...pointers.values()].find((q) => q !== p)!
     v.distance = clamp(
       (v.distance * Math.hypot(r.x - p.x, r.y - p.y)) / Math.max(2, Math.hypot(r.x - x, r.y - y)),
       120,
       2300,
     )
+    pan(dx / 2, dy / 2)
     p.dragged = r.dragged = true
-  } else if (p.dragged || Math.hypot(dx, dy) > 5) {
+  } else if (p.dragged || Math.hypot(dx, dy) > (touch ? 10 : 5)) {
     p.dragged = true
-    v.yaw -= dx * 0.006
-    v.tilt = clamp(v.tilt + dy * 0.005, 0.22, 1.5)
+    if (!b.pilot) {
+      if (e.shiftKey || e.buttons === 4) pan(dx, dy)
+      else {
+        v.yaw -= dx * 0.006
+        v.tilt = clamp(v.tilt + dy * 0.005, 0.22, 1.5)
+      }
+    }
   }
   if (p.dragged) {
     p.x = x
     p.y = y
   }
 })
-overlay.addEventListener('pointercancel', clear)
-overlay.addEventListener('mousedown', (e) => {
-  if (b.pilot) {
-    controls.fire = !!(e.buttons & 1)
-    controls.missile = !!(e.buttons & 2)
+overlay.addEventListener('pointercancel', (e) => {
+  pointers.delete(e.pointerId)
+  if (e.pointerType === 'mouse') {
+    held.delete('fire')
+    held.delete('missile')
   }
 })
-overlay.addEventListener('mouseup', (e) => {
-  if (b.pilot) {
-    controls.fire = !!(e.buttons & 1)
-    controls.missile = !!(e.buttons & 2)
-  }
+overlay.addEventListener('pointerleave', () => {
+  hud.mouse.x = -1
+})
+overlay.addEventListener('mousedown', (e) => {
+  if (!playing() || !b.pilot || touch) return
+  if (e.button === 0) weaponPress('fire')
+  if (e.button === 2) weaponPress('missile')
+})
+window.addEventListener('mouseup', (e) => {
+  if (!touch) held.delete(e.button === 2 ? 'missile' : 'fire')
 })
 let previousTap = 0,
   previousShip: Ship | undefined
 overlay.addEventListener('pointerup', (e) => {
-  if (b.pilot) {
-    controls.fire = controls.missile = false
-    return
-  }
   const p = pointers.get(e.pointerId)
   pointers.delete(e.pointerId)
   if (!playing() || !p || p.dragged) return
+  if (b.pilot) {
+    const target = hud.pick(e.clientX, e.clientY, true)
+    if (target) order(target)
+    return
+  }
+  if (e.button === 1) return
   const s = hud.pick(e.clientX, e.clientY),
     now = performance.now()
   if (s) {
@@ -615,54 +700,69 @@ for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-hold]')) {
   const key = btn.dataset.hold as 'boost' | 'missile' | 'fire'
   btn.onpointerdown = (e) => {
     btn.setPointerCapture(e.pointerId)
-    controls[key] = true
+    weaponPress(key)
     btn.classList.add('held')
   }
   btn.onlostpointercapture =
     btn.onpointercancel =
     btn.onpointerup =
       () => {
-        controls[key] = false
+        held.delete(key)
         btn.classList.remove('held')
       }
 }
 const stick = el('stick')
 function moveStick(e: PointerEvent) {
-  if (!stick.hasPointerCapture(e.pointerId)) return
+  if (stickPointer !== e.pointerId) return
   const rect = stick.getBoundingClientRect(),
     r = rect.width / 2
   const x = e.clientX - rect.left - r,
     y = e.clientY - rect.top - r,
     m = Math.max(r * 0.81, Math.hypot(x, y))
-  controls.x = clamp((x / m) * saved.sensitivity, -1, 1)
-  controls.y = clamp((-y / m) * saved.sensitivity, -1, 1)
+  joystick = steering(x / m, -y / m, saved.sensitivity)
   stick.firstElementChild!.setAttribute(
     'style',
     'transform:translate(' + (x / m) * r * 0.64 + 'px,' + (y / m) * r * 0.64 + 'px)',
   )
 }
 stick.onpointerdown = (e) => {
+  if (stickPointer !== undefined) return
+  stickPointer = e.pointerId
   stick.setPointerCapture(e.pointerId)
   moveStick(e)
 }
 stick.onpointermove = moveStick
-stick.onlostpointercapture = () => {
-  controls.x = controls.y = 0
-  stick.firstElementChild!.setAttribute('style', '')
-}
+stick.onlostpointercapture =
+  stick.onpointerup =
+  stick.onpointercancel =
+    (e) => {
+      if (e.pointerId !== stickPointer) return
+      stickPointer = undefined
+      joystick = { x: 0, y: 0 }
+      stick.firstElementChild!.setAttribute('style', '')
+    }
 el<HTMLInputElement>('thrust').oninput = (e) => (b.throttle = +(e.target as HTMLInputElement).value)
 function readFlight() {
-  if (touch) return
-  const axis = (x: number) => Math.sign(x) * clamp((Math.abs(x) - 0.075) * 1.35 * saved.sensitivity, 0, 1)
-  const hasMouse = hud.mouse.x >= 0
-  controls.x =
-    Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft')) ||
-    (hasMouse ? axis((hud.mouse.x * 2) / innerWidth - 1) : 0)
-  controls.y =
-    Number(keys.has('ArrowUp')) - Number(keys.has('ArrowDown')) ||
-    (hasMouse ? axis(1 - (hud.mouse.y * 2) / innerHeight) : 0)
-  controls.boost = keys.has('ShiftLeft') || keys.has('ShiftRight')
+  const keyboard = {
+    x: Number(keys.has('ArrowRight') || keys.has('KeyD')) - Number(keys.has('ArrowLeft') || keys.has('KeyA')),
+    y: Number(keys.has('ArrowUp')) - Number(keys.has('ArrowDown')),
+  }
+  const mouse =
+    hud.mouse.x >= 0 && !b.tracking
+      ? steering(
+          (hud.mouse.x * 2 - innerWidth) / innerHeight,
+          1 - (hud.mouse.y * 2) / innerHeight,
+          saved.sensitivity,
+        )
+      : { x: 0, y: 0 }
+  const axes = keyboard.x || keyboard.y ? keyboard : stickPointer !== undefined ? joystick : mouse
+  controls.x = axes.x
+  controls.y = axes.y
+  controls.boost = held.has('boost') || keys.has('ShiftLeft') || keys.has('ShiftRight')
   controls.throttle = Number(keys.has('KeyW')) - Number(keys.has('KeyS'))
+  controls.autoFire = saved.autoFire
+  controls.fire = held.has('fire') || keys.has('KeyJ') || queuedFire
+  controls.missile = held.has('missile') || keys.has('KeyE') || queuedMissile
 }
 function frame(now: number) {
   requestAnimationFrame(frame)
@@ -680,13 +780,15 @@ function frame(now: number) {
     if (intro <= 0) ready()
   } else if (state === 'battle') {
     const piloting = !!b.pilot
-    if (piloting) readFlight()
+    if (piloting && !paused) readFlight()
     acc += sim
     while (acc >= STEP && !b.result) {
       b.step(controls)
+      queuedFire = queuedMissile = false
       acc -= STEP
     }
     if (piloting && !b.pilot) clear()
+
     for (const event of b.events) {
       if (event.text) hud.notify(event.text)
       audio.effect(event.type, event.ship === b.pilot)

@@ -17,7 +17,7 @@ export class HUD {
   ctx = el<HTMLCanvasElement>('overlay').getContext('2d')!
   mouse = { x: -1, y: -1 }
   touch = false
-  anchors: { x: number; y: number; ship: Ship }[] = []
+  anchors: { x: number; y: number; ship: Ship; radius: number }[] = []
 
   private lastTargets = ''
   private lastFlash = 0
@@ -52,11 +52,11 @@ export class HUD {
   }
   pick(x: number, y: number, hostileOnly = false) {
     let best: Ship | undefined,
-      dist = this.touch ? 30 : 21
+      dist = Infinity
     for (const a of this.anchors) {
       if (!a.ship.alive || (hostileOnly && !a.ship.enemy)) continue
       const d = Math.hypot(a.x - x, a.y - y)
-      if (d < dist) {
+      if (d < dist && d < Math.max(this.touch ? 30 : 21, a.radius + 7)) {
         best = a.ship
         dist = d
       }
@@ -185,6 +185,14 @@ export class HUD {
       fly.title = 'Pilot ' + (chosen?.alive ? chosen.name : 'next fighter') + ' (F)'
     } else {
       const s = pilot
+      el('track').setAttribute('aria-pressed', String(b.tracking))
+      el('track').querySelector('span')!.textContent = b.tracking ? 'Release' : 'Track'
+      el('missile').style.setProperty('--fill', (1 - s.missile / 5) * 100 + '%')
+      el('missile').classList.toggle('locked', !!b.lock && !s.missile)
+      el('missile').querySelector('span')!.textContent =
+        s.missile > 0 ? s.missile.toFixed(1) + 's' : 'Missile'
+      el('boost').style.setProperty('--fill', s.fuel + '%')
+      el('boost').classList.toggle('low', s.fuel < 15)
       bar('pilotHull', s.hp / s.max)
       bar('pilotShield', s.shield / s.capacity)
       el('pilotName').textContent =
@@ -195,9 +203,13 @@ export class HUD {
         '%'
       el('velocity').textContent = Math.round(s.vel.length()) + ' m/s  ·  Boost ' + Math.round(s.fuel) + '%'
       el('weapons').innerText =
-        (b.lock ? 'LOCK · ' + b.lock.name.toUpperCase() : 'SEEKING TARGET') +
+        (b.lock
+          ? 'LOCK · ' + b.lock.name.toUpperCase()
+          : b.tracking && b.priority
+            ? 'TRACK · ' + b.priority.name.toUpperCase()
+            : 'SEEKING TARGET') +
         '\n' +
-        (s.missile > 0 ? 'MISSILE · ' + s.missile.toFixed(1) + 's' : 'MISSILE READY')
+        (s.missile > 0 ? 'MISSILE · ' + s.missile.toFixed(1) + 's' : b.lock ? 'MISSILE READY' : 'NO LOCK')
     }
   }
   draw(b: Battle, v: View, w: Wing, chosen?: Ship) {
@@ -251,7 +263,7 @@ export class HUD {
       const active = s === b.conduit || (p ? b.lock === s || s === b.priority : s === chosen || s === marking)
       const d = v.camera.position.distanceTo(s.pos)
       const radius = clamp(((s.radius * H) / d) * 0.94, small ? 5 : 8, Math.min(68, H * 0.15))
-      if (!p) this.anchors.push({ x, y, ship: s })
+      if (!p || s.enemy) this.anchors.push({ x, y, ship: s, radius })
       if (p && !s.enemy && d > 320) continue
       if (selected || active || isGen) this.drawRing(x, y, radius + (active ? 5 : 3), color, active || isGen)
       if (!p || s.enemy) {
@@ -286,6 +298,7 @@ export class HUD {
                 : s.name.toUpperCase()
               : s.name.toUpperCase()
         if (s === b.dread && b.shielded) text = 'SHIELDED'
+        if (p && b.tracking && s === b.priority) text = '◆ ' + text
         if (p) text += ' · ' + Math.round(s.pos.distanceTo(p.pos)) + ' M'
         const ty = y - radius - (small ? 11 : 16)
         labels.push({ text, x, y: ty, color, rank: active ? 0 : isGen ? 1 : s.kind === 'bomber' ? 3 : 2 })
@@ -344,7 +357,8 @@ export class HUD {
           c.lineTo(x + Math.cos(a) * 22, y + Math.sin(a) * 22)
           c.stroke()
         }
-        if (!this.touch && this.mouse.x > 0) this.drawRing(this.mouse.x, this.mouse.y, 6, '#b5feffb5')
+        if (!this.touch && !b.tracking && this.mouse.x > 0)
+          this.drawRing(this.mouse.x, this.mouse.y, 6, '#b5feffb5')
       }
       if (b.time - p.last < 0.45) {
         c.strokeStyle = 'rgba(255,80,55,' + (0.45 - b.time + p.last) + ')'

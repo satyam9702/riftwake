@@ -13,6 +13,7 @@ export type Control = {
   boost: boolean
   fire: boolean
   missile: boolean
+  autoFire?: boolean
 }
 export const neutral = (): Control => ({ x: 0, y: 0, throttle: 0, boost: false, fire: false, missile: false })
 export const clamp = MathUtils.clamp
@@ -117,6 +118,32 @@ export class Battle {
   reactor: Ship
   conduit: Ship
   priority?: Ship
+  tracking = false
+  private turnX = 0
+  private turnY = 0
+  track(target?: Ship) {
+    const p = this.pilot
+    if (!p) return
+    const rank = (s: Ship) => {
+      const delta = s.pos.clone().sub(p.pos)
+      return delta.length() - delta.normalize().dot(p.dir) * 220
+    }
+    const chosen =
+      target ??
+      this.priority ??
+      this.lock ??
+      this.ships
+        .filter((s) => s.enemy && this.exposed(s) && s.kind !== 'system')
+        .sort((a, b) => rank(a) - rank(b))[0]
+    if (!chosen?.enemy || !this.exposed(chosen)) return
+    this.priority = chosen
+    this.tracking = true
+  }
+  stopTracking() {
+    this.tracking = false
+    this.priority = undefined
+    this.turnX = this.turnY = 0
+  }
   interrupts = 0
   get countdown() {
     return this.conduit.alive ? (4800 - (this.tick % 4800)) / 60 : 0
@@ -125,7 +152,7 @@ export class Battle {
     return s.alive && !((s === this.dread || s === this.reactor) && this.shielded)
   }
   private release(s: Ship) {
-    if (this.priority === s) this.priority = undefined
+    if (this.priority === s) this.stopTracking()
     for (const w of groups) {
       const o = this.orders[w]
       if ('target' in o && o.target === s) this.command(w, { type: 'Engage' })
@@ -249,7 +276,7 @@ export class Battle {
   fly(s?: Ship) {
     if (s && (!s.alive || s.kind !== 'fighter')) return
     if (this.pilot) this.pilot.think = 0
-    this.priority = undefined
+    this.stopTracking()
     this.pilot = s
     this.lock = undefined
     this.throttle = 44
@@ -436,30 +463,52 @@ export class Battle {
     }
   }
   private manual(s: Ship, c: Control) {
-    s.yaw -= c.x * STEP * 2.14
-    s.pitch = clamp(s.pitch + c.y * STEP * 1.76, -1.43, 1.43)
-    if (Math.abs(c.y) < 0.02 && Math.abs(s.pitch) < 0.22) s.pitch *= 1 - STEP * 0.85
-    s.roll += (-c.x * 0.95 - s.roll) * 5 * STEP
+    let x = c.x,
+      y = c.y
+    if (this.tracking && (!this.priority?.alive || Math.hypot(x, y) > 0.08)) this.stopTracking()
+    const tracked = this.tracking ? this.priority : undefined
+    let speedLimit = 87
+    if (tracked) {
+      const aim = tracked.pos.clone().sub(s.pos)
+      const range = aim.length()
+      aim.addScaledVector(tracked.vel, Math.min(0.45, range / 380)).normalize()
+      const diff = Math.atan2(-aim.x, -aim.z) - s.yaw
+      const angle = Math.atan2(Math.sin(diff), Math.cos(diff))
+      x = clamp(-angle * 2.6, -1, 1)
+      y = clamp((Math.asin(aim.y) - s.pitch) * 3, -1, 1)
+      speedLimit = clamp((range - tracked.radius - 85) * 0.65, 0, 87) * clamp(aim.dot(s.dir) * 1.6, 0, 1)
+    }
+    // Smooth the initial turn while braking quickly on release.
+    this.turnX += (x - this.turnX) * (x === 0 ? 0.45 : 0.2)
+    this.turnY += (y - this.turnY) * (y === 0 ? 0.45 : 0.2)
+    s.yaw -= this.turnX * STEP * 2.35
+    s.pitch = clamp(s.pitch + this.turnY * STEP * 2.05, -1.49, 1.49)
+    if (!tracked && Math.abs(y) < 0.02 && Math.abs(s.pitch) < 0.22) s.pitch *= 1 - STEP * 0.85
+    s.roll += (-this.turnX * 0.9 - s.roll) * 7 * STEP
     this.throttle = clamp(this.throttle + c.throttle * 55 * STEP, 0, 87)
     const boost = c.boost && s.fuel > 1
     s.fuel = clamp(s.fuel + (boost ? -26 : c.boost ? 0 : 13) * STEP, 0, 100)
     const dir = s.dir
-    s.vel.lerp(dir.clone().multiplyScalar(boost ? 148 : this.throttle), STEP * 6)
-    let score = 0.953
+    s.vel.lerp(dir.clone().multiplyScalar(boost ? 148 : Math.min(speedLimit, this.throttle)), STEP * 6)
+    const previous = this.lock
+    let score = 0.92
     this.lock = undefined
     for (const other of this.ships) {
       if (!other.enemy || !this.exposed(other)) continue
       const d = other.pos.clone().sub(s.pos)
       if (d.length() > 560) continue
       const dot = d.normalize().dot(dir)
-      if (dot < 0.953) continue
-      const a = dot + (this.priority === other ? 0.1 : other === this.conduit ? 0.009 : 0)
+      const sticky = previous === other
+      if (dot < (sticky ? 0.93 : 0.953)) continue
+      if (tracked && tracked !== other) continue
+      const a =
+        dot + (sticky ? 0.014 : 0) + (this.priority === other ? 0.1 : other === this.conduit ? 0.009 : 0)
       if (a > score) {
         score = a
         this.lock = other
       }
     }
-    if (c.fire && s.shot <= 0) {
+    if ((c.fire || (c.autoFire && this.lock)) && s.shot <= 0) {
       this.shoot(s, this.lock, false, true)
       s.shot = 0.13
     }
