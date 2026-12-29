@@ -7,6 +7,29 @@ export class AudioBus {
   private beat = 0
   private next = 0
   private last = 0
+  private score = new Audio('/fall.mp3')
+  // Prime media playback inside the launch gesture on mobile browsers.
+  prepareOpening() {
+    this.score.muted = true
+    void this.score
+      .play()
+      .then(() => {
+        if (this.score.muted) this.score.pause()
+      })
+      .catch(() => {})
+  }
+  syncOpening(time: number, paused: boolean) {
+    if (paused) {
+      this.stopOpening()
+      return
+    }
+    if (this.score.muted || Math.abs(this.score.currentTime - time) > 1) this.score.currentTime = time
+    this.score.muted = false
+    if (this.score.paused && !this.score.ended) void this.score.play().catch(() => {})
+  }
+  stopOpening() {
+    this.score.pause()
+  }
   unlock() {
     if (!window.AudioContext) return
     if (!this.ctx) {
@@ -24,6 +47,7 @@ export class AudioBus {
     if (this.ctx.state === 'suspended') void this.ctx.resume()
   }
   volume(v: number) {
+    this.score.volume = v
     if (this.master && this.ctx) this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05)
   }
   private tone(freq: number, to: number, len: number, amp: number, type: OscillatorType = 'sine', delay = 0) {
@@ -44,6 +68,36 @@ export class AudioBus {
     o.stop(time + len)
   }
   effect(name: string, loud = false) {
+    if (name === 'radio' || name === 'transmission') {
+      this.tone(875, 875, 0.087, 0.09)
+      this.tone(1100, 1100, 0.15, 0.08, 'sine', 0.11)
+      const c = this.ctx
+      if (c && this.master) {
+        const buff = c.createBuffer(1, c.sampleRate * 0.36, c.sampleRate),
+          data = buff.getChannelData(0)
+        for (let i = 0; i < data.length; i++) data[i] = (Math.random() - 0.5) * 0.19 * (1 - i / data.length)
+        const source = c.createBufferSource(),
+          band = c.createBiquadFilter()
+        band.type = 'bandpass'
+        band.frequency.value = 1750
+        source.buffer = buff
+        source.connect(band)
+        band.connect(this.master)
+        source.start()
+      }
+      if (name === 'transmission') {
+        this.tone(71, 69, 10, 0.46, 'triangle')
+        this.tone(144, 135, 9, 0.14, 'sine', 0.5)
+        this.tone(456, 460, 5, 0.16, 'sine', 4.9)
+        this.tone(46, 22, 5, 0.61, 'triangle', 5)
+      }
+    }
+    if (name === 'jump') {
+      this.tone(42, 320, 3.6, 0.53, 'triangle')
+      this.tone(73, 790, 3.4, 0.28, 'sine')
+      this.tone(152, 23, 2.3, 0.95, 'triangle', 2.75)
+      this.tone(1200, 90, 1.5, 0.13, 'triangle', 2.85)
+    }
     if (name === 'click') this.tone(610, 960, 0.13, 0.088)
     if (name === 'alert' || name === 'breach') {
       this.tone(560, 440, 0.37, 0.17)

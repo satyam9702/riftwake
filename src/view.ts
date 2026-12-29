@@ -1,3 +1,4 @@
+import { Orbit } from './orbit.ts'
 import { Effects } from './effects.ts'
 import * as T from 'three'
 import { unwrap, damagedHull, armor as base, simple, jetMaterial, atmosphere } from './materials.ts'
@@ -114,9 +115,11 @@ export class View {
   point = vec(0, 0, 62)
   private hulls = new Map<string, T.Mesh>()
   ships: T.Group[] = []
+  private pool = new Map<string, T.Group>()
   private particles: Particle[] = []
   private bolts = makeBolts()
   private shield = new T.Mesh(orb, bubble)
+  private orbit!: Orbit
   private gate = new T.Group()
   private rocks = new T.Group()
   private shake = 0
@@ -184,9 +187,11 @@ export class View {
     this.resize()
   }
   async load() {
-    const [file, texture] = await Promise.all([
+    const [file, texture, earth, clouds] = await Promise.all([
       new GLTFLoader().loadAsync('/fleet.glb'),
       new T.TextureLoader().loadAsync('/sky.png'),
+      new T.TextureLoader().loadAsync('/earth.jpg'),
+      new T.TextureLoader().loadAsync('/clouds.png'),
     ])
     texture.colorSpace = T.SRGBColorSpace
     this.skyBase.map = texture
@@ -210,6 +215,9 @@ export class View {
         this.hulls.set(o.name, o)
       }
     })
+    clouds.wrapS = T.RepeatWrapping
+    this.orbit = new Orbit(earth, clouds, this.hulls.get('dreadLod')!, glow)
+    this.scene.add(this.orbit)
   }
   private asteroids() {
     const seed = T.MathUtils.seededRandom
@@ -351,7 +359,12 @@ export class View {
     this.ships.forEach((g) => (g.visible = false))
     this.particles.forEach((f) => this.remove(f.mesh))
     this.particles = []
-    if (!this.ships.length) this.ships = b.ships.map((s) => this.build(s))
+    this.ships = b.ships.map((s) => this.modelFor(s))
+  }
+  private modelFor(s: Ship) {
+    const key = s.kind + s.id
+    if (!this.pool.has(key)) this.pool.set(key, this.build(s))
+    return this.pool.get(key)!
   }
   quality(high: boolean) {
     this.high = high
@@ -412,6 +425,11 @@ export class View {
       r = s.radius,
       c = s.enemy ? red : blue
     const proximity = 1 / (1 + this.camera.position.distanceTo(e.at) / 145)
+    if (e.type === 'emp') {
+      for (let i = 0; i < 3; i++)
+        this.spawn(new T.Mesh(ring, mat(0x68dfff)), e.at, 1100 - i * 170, 1.7 + i * 0.35, 'shock')
+      this.spawn(glow(0x56eeff, 1), e.at, 950, 0.85, 'fire')
+    }
     if (e.type === 'missile') this.shake = Math.max(this.shake, (s === b.pilot ? 0.56 : 1.2) * proximity)
     if (e.type === 'impact') {
       this.spawn(glow(c, 1), e.at, Math.min(24, r * 1.4), 0.27, 'sparks')
@@ -492,7 +510,23 @@ export class View {
       this.targetShip = p
       this.transition = 0.72
     }
-    if (outro > 0) {
+    if (b.fall && outro > 0 && b.result === 'Victory') {
+      pos.set(-153 + outro * 32, 57 - outro * 8, 295 + outro * 20)
+      look.set(0, 0, 550 + outro * 90)
+      fov = 52 + clamp((outro - 1.4) * 24, 0, 58)
+    } else if (b.fall && intro > 0) {
+      const t = 17 - intro
+      if (t < 7.6) {
+        pos.set(-85 + t * 21, 56, 177 + t * 17)
+        look.set(38, 66, 516)
+      } else if (t < 13.8) {
+        pos.set(-460 + t * 28, 180, 780 + t * 37)
+        look.set(-930, 315, 2420)
+      } else {
+        pos.set(-284 + (t - 13.8) * 18, 65, -296 + (t - 13.8) * 10)
+        look.copy(b.fall.pilot.pos).add(vec(0, 5, 35))
+      }
+    } else if (outro > 0) {
       const center = b.result === 'Victory' ? b.dread.pos : b.carrier.alive ? this.bounds : b.carrier.pos
       look.copy(center)
       pos.copy(center).add(vec(-205 + outro * 22, 89 + 24 * outro, 232 + 20 * outro))
@@ -537,7 +571,7 @@ export class View {
     this.sky.quaternion
       .setFromEuler(turn.set(-0.12, 0.22, 0))
       .multiply(new T.Quaternion().setFromAxisAngle(vec(0, 1, 0), -1.18))
-    const intensity = p || intro > 0 || outro > 0 ? 0.87 : 0.41
+    const intensity = b.fall ? 0.21 : p || intro > 0 || outro > 0 ? 0.87 : 0.41
     this.skyBase.color.setScalar(intensity)
     atmosphere.uniforms.time.value = this.time
     atmosphere.uniforms.intensity.value = intensity
@@ -548,8 +582,11 @@ export class View {
   draw(b: Battle, dt: number, simDt: number, intro = 0, outro = 0, interpolation = 0) {
     this.time += simDt
     this.cameraStep(b, dt, intro, outro)
+    this.orbit.update(b, this.time, outro)
+    const jump = b.fall && b.result === 'Victory' ? Math.max(0, outro - 1.2) ** 3 : 0
+    this.gate.scale.setScalar(1 + Math.min(1, jump) * 0.65)
     for (const s of b.ships) {
-      const g = this.ships[s.id] ?? (this.ships[s.id] = this.build(s))
+      const g = this.ships[s.id] ?? (this.ships[s.id] = this.modelFor(s))
       g.visible = s.alive
       if (s.kind === 'system' || s.kind === 'generator') {
         g.visible = s.alive && b.dread.alive
@@ -566,7 +603,29 @@ export class View {
       }
       g.position.copy(s.pos).addScaledVector(s.vel, -interpolation)
       g.rotation.set(s.pitch, s.yaw, s.roll, 'YXZ')
-      const engineOut = s === b.dread && !b.engines.alive
+      if (
+        b.fall &&
+        outro &&
+        b.result === 'Victory' &&
+        !s.enemy &&
+        (s !== b.fall.valkyrie || b.fall.outcome === 'rescued')
+      ) {
+        const k = T.MathUtils.smoothstep(outro, 0, 1.6)
+        g.quaternion.slerp(new T.Quaternion().setFromAxisAngle(vec(0, 1, 0), Math.PI), k)
+        if (s !== b.carrier) {
+          g.position.lerp(
+            vec(s === b.fall.valkyrie ? 84 : Math.sin(s.id * 4) * 67, Math.sin(s.id) * 31, 335 + 9 * s.id),
+            k,
+          )
+        }
+      }
+      if (jump && !s.enemy && (s !== b.fall?.valkyrie || b.fall?.outcome === 'rescued')) {
+        g.position.z += jump * 97
+        g.scale.z = 1 + Math.min(jump, 4) * 0.85
+      } else g.scale.z = 1
+      const engineOut =
+        (s === b.dread && !b.engines.alive) ||
+        (s === b.fall?.valkyrie && s.hp < s.max && b.fall.outcome !== 'rescued')
       this.effects.hull(s, g, this.time, engineOut)
       {
         const lod =

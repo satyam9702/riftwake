@@ -1,0 +1,3 @@
+Earth surface and cloud textures from the Three.js examples, distributed with the Three.js license included here in three.txt.
+https://threejs.org/examples/textures/planets/earth_atmos_2048.jpg
+https://threejs.org/examples/textures/planets/earth_clouds_1024.png

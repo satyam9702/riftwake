@@ -8,7 +8,7 @@
     />
     <meta name="theme-color" content="#06111c" />
     <link rel="stylesheet" href="/src/style.css" />
-    <title>RIFTWAKE — Operation Breakwater</title>
+    <title>RIFTWAKE — The Last Armada</title>
     <link rel="icon" href="/crest.svg" />
     <link rel="preload" as="image" href="/cover.png" />
   </head>
@@ -79,11 +79,15 @@
           </button>
         </div>
       </header>
+      <nav id="missions" aria-label="Game mode">
+        <button data-action="story" aria-pressed="true">Campaign</button
+        ><button data-action="battle" aria-pressed="false">Breakwater</button>
+      </nav>
       <section id="brief">
         <div class="eyebrow">
-          <i class="slashes"></i> Mission 01 <b class="divider"></b
+          <i class="slashes"></i> <strong id="chapter">Chapter 01</strong> <b class="divider"></b
           ><span
-            ><svg><use href="#clock" /></svg>5–8 min</span
+            ><svg><use href="#clock" /></svg><b id="duration">1–2 min</b></span
           >
         </div>
         <h1>Operation<br /><strong>Breakwater</strong></h1>
@@ -96,6 +100,7 @@
             <svg><use href="#pad" /></svg>Controls
           </button>
         </div>
+        <div id="record"></div>
         <div id="error" role="alert"></div>
       </section>
       <footer>
@@ -129,7 +134,27 @@
           Skip <svg><use href="#go" /></svg>
         </button>
       </div>
+      <section id="transmission" hidden>
+        <div class="signal">
+          <small>Incoming transmission &nbsp; / &nbsp; Earth</small>
+          <div class="waves" aria-hidden="true"></div>
+          <p>“Whatever happens, do not reach the sanctuary.”</p>
+          <div class="decode">
+            <small>Voice match &nbsp; / &nbsp; Admiral &nbsp; · &nbsp; 2201</small
+            ><b>“That’s your voice. Fourteen years from now.”</b>
+          </div>
+          <button data-action="report">
+            Mission report <svg><use href="#go" /></svg>
+          </button>
+        </div>
+      </section>
+      <div id="jumpFlash" hidden></div>
       <div id="hud">
+        <div id="radio" hidden>
+          <small></small>
+          <div></div>
+        </div>
+        <button id="pulse" data-action="emp" hidden>EMP</button>
         <div class="top hudpanel">
           <div class="mode">
             <img src="/crest.svg" alt="" />

@@ -1,3 +1,4 @@
+import { rescueHull } from './fall.ts'
 import { Battle, Ship, groups, vec, clamp, type Wing } from './battle.ts'
 import type { View } from './view.ts'
 export function el<T extends HTMLElement = HTMLElement>(id: string) {
@@ -143,11 +144,38 @@ export class HUD {
           ? w + ' attacking'
           : 'Target conduit'
     }
-    const targets = b.shielded ? b.gens : [b.dread]
-    const key = targets.map((s) => s.name + s.alive).join('')
+    const f = b.fall
+    el('systems').hidden = !!f
+    el('return').hidden = f?.phase === 'rally'
+    const emp = el<HTMLButtonElement>('pulse')
+    emp.hidden = f?.phase !== 'rescue'
+    emp.disabled = !f?.pulse
+    const radio = el('radio')
+    radio.hidden = !f?.talking || !el('paused').hidden
+    if (f) {
+      if (f.phase === 'rescue')
+        emp.innerHTML =
+          (f.pulse ? 'EMP · X' : 'EMP spent') +
+          '<small>Valkyrie ' +
+          Math.ceil((100 * f.valkyrie.hp) / rescueHull) +
+          '%</small>'
+      if (radio.querySelector('div')!.textContent !== f.radio) {
+        radio.querySelector('small')!.textContent = f.speaker
+        radio.querySelector('div')!.textContent = f.radio
+      }
+      el('goal').textContent = f.goal + '  ·  ' + timestamp(Math.ceil(f.remaining))
+      el('goal').classList.toggle('urgent', f.remaining < 10)
+      if (pilot) el<HTMLInputElement>('thrust').value = String(b.throttle)
+    }
+    const targets = f ? f.targets : b.shielded ? b.gens : [b.dread]
+    const key = (f?.phase ?? 'battle') + targets.map((s) => s.name + s.alive).join('')
     if (this.lastTargets !== key) {
       this.lastTargets = key
-      el('goal').innerText = b.shielded ? 'Destroy shield generators' : 'Destroy the dreadnought'
+      el('targets').classList.toggle('rally', f?.phase === 'rally')
+      if (!f) {
+        el('goal').classList.remove('urgent')
+        el('goal').innerText = b.shielded ? 'Destroy shield generators' : 'Destroy the dreadnought'
+      }
       el('targets').innerHTML = targets
         .map(
           (s) =>
@@ -165,7 +193,14 @@ export class HUD {
       .querySelectorAll('button')
       .forEach((node, i) => {
         const pct = targets[i].hp / targets[i].max
-        node.querySelector('span')!.textContent = pct > 0 ? Math.ceil(pct * 100) + '%' : 'DOWN'
+        node.classList.toggle('marked', targets[i] === b.priority)
+        node.disabled = !targets[i].alive
+        node.querySelector('span')!.textContent =
+          f?.phase === 'rally'
+            ? Math.ceil(f.pilot.pos.distanceTo(b.carrier.pos)) + ' m'
+            : pct > 0
+              ? Math.ceil(pct * 100) + '%'
+              : 'DOWN'
         node.querySelector('i')!.style.width = pct * 100 + '%'
       })
     if (!pilot) {
@@ -227,7 +262,7 @@ export class HUD {
     if (!p) this.route(b, v, w)
     const order = b.orders[w]
     const marking = 'target' in order ? order.target : undefined
-    const gen = b.gens.find((g) => g.alive) ?? b.dread
+    const gen = b.fall?.targets.find((s) => s.alive) ?? b.gens.find((g) => g.alive) ?? b.dread
     const objective = b.priority?.alive ? b.priority : b.conduit.alive ? b.conduit : gen
     const targets: { x: number; y: number; w: number }[] = []
     const labels: { x: number; y: number; text: string; color: string; rank: number }[] = []
@@ -256,16 +291,29 @@ export class HUD {
       if (!on) continue
       if (s.kind === 'system' && s !== b.conduit && s !== marking && s !== b.priority && s !== b.lock)
         continue
+      const objectiveShip = b.fall?.targets.includes(s) || b.fall?.valkyrie === s
       const selected = s.wing === w && (!p || p.target === s),
-        isGen = s.kind === 'generator'
-      const color =
-        s.kind === 'system' ? '#ffe176' : isGen ? gold : s.enemy ? danger : selected ? cyan : '#a3daff'
+        isGen = s.kind === 'generator' && !b.fall
+      const color = objectiveShip
+        ? s.enemy
+          ? gold
+          : cyan
+        : s.kind === 'system'
+          ? '#ffe176'
+          : isGen
+            ? gold
+            : s.enemy
+              ? danger
+              : selected
+                ? cyan
+                : '#a3daff'
       const active = s === b.conduit || (p ? b.lock === s || s === b.priority : s === chosen || s === marking)
       const d = v.camera.position.distanceTo(s.pos)
       const radius = clamp(((s.radius * H) / d) * 0.94, small ? 5 : 8, Math.min(68, H * 0.15))
       if (!p || s.enemy) this.anchors.push({ x, y, ship: s, radius })
-      if (p && !s.enemy && d > 320) continue
-      if (selected || active || isGen) this.drawRing(x, y, radius + (active ? 5 : 3), color, active || isGen)
+      if (p && !s.enemy && d > 320 && !objectiveShip) continue
+      if (selected || active || isGen || objectiveShip)
+        this.drawRing(x, y, radius + (active ? 5 : 3), color, active || isGen)
       if (!p || s.enemy) {
         c.beginPath()
         const r = small ? 3.4 : 4.2,
@@ -285,13 +333,16 @@ export class HUD {
         }
       }
       const tag =
+        objectiveShip ||
         isGen ||
         active ||
         (!p && (s === b.carrier || s === b.dread || (s.kind === 'bomber' && s.index === 0)))
       if (tag) {
         let text =
           s === b.carrier
-            ? 'CARRIER'
+            ? b.fall
+              ? 'ARK ROYAL'
+              : 'CARRIER'
             : isGen
               ? small
                 ? 'GEN ' + s.name.at(-1)

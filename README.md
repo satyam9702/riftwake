@@ -1,6 +1,21 @@
 # RIFTWAKE
 
-Operation Breakwater is a single-player 3D battle in Vesper Reach. Protect the Ark Royal, destroy two external shield generators and finish the dreadnought. Losing the carrier or all eight of its combat ships ends the mission.
+[Play RIFTWAKE in a browser](https://riftwake-breakwater.cometpartridge64.chatgpt.site)
+
+## Campaign · Chapter 01 · The Fall
+
+Earth orbit, 2187. You fly Kestrel and carry the codes that can save 87,000 civilians.
+
+1. Choose **Campaign → Start chapter**. Tap **Ark Royal** or press **T** to set your course. Get within 185 m in 40 seconds. Steering takes over from tracking.
+2. Destroy both jammers within 46 seconds. Select their names on the objective strip to track and fire, or switch to Fleet to issue squadron orders. Your fighter brakes at rendezvous and resumes thrust when you track a new target.
+3. Decide whether to leave or risk the jump window to rescue Valkyrie. During a rescue, stop all three torpedo boats within 42 seconds. **EMP** or **X** clears incoming shots and disables hostile weapons for nine seconds, once. If Valkyrie falls, the boats turn toward Ark Royal.
+4. Stay past the jump for an incoming transmission. Your last successful crossing is saved on this browser. Skirmish statistics remain separate.
+
+The radio dialogue is captioned. Sound includes a generated orchestral opening cue, radio effects, combat audio and a procedural score.
+
+## Skirmish · Operation Breakwater
+
+Select **Breakwater** for the original single-player 3D battle in Vesper Reach. Protect the Ark Royal, destroy two external shield generators and finish the dreadnought. Losing the carrier or all eight of its combat ships ends the mission.
 
 ## Play
 
@@ -38,11 +53,12 @@ Let Alpha screen the carrier until the bombers are down, then send Alpha forward
 
 Use Node.js 24 and npm. Install dependencies with `npm ci`. Start the development server with `npm run dev`. Build with `npm run build` and serve the resulting dist folder over HTTP at the root, or use `npm run preview`. No external assets, backend, credentials or account are needed. Settings and career totals use local browser storage under riftwake-v1. Active battles are session-only.
 
-Run `npm run standalone` to generate a second distribution at `dist/Riftwake.html`. This one-file edition embeds all scripts, models, art, fonts and notices. It can be served on its own and needs no network after it loads.
+Run `npm run standalone` to generate a second distribution at `dist/Riftwake.html`. This one-file edition embeds all scripts, audio, models, art, fonts and notices. It can be served on its own and needs no network after it loads.
 
 ## Verification
 
 - `npm test` runs deterministic 60 Hz simulation tests including full battles.
+- `npm run test:story` verifies the campaign on an emulated touch screen, accelerating portions of combat, then switches back to Breakwater.
 - `npm run test:browser` starts an isolated Vite server on loopback port 5162 and runs Chromium using Playwright. Set CHROMIUM_PATH if using a different local browser, or use `npx playwright install chromium`. Tests verify keyboard and simultaneous touch input, command handoff, tactical pause, both reports and replay. They accelerate final combat in the test tab. Captures are stored in test-output.
 - To regenerate the fleet with Blender 4.3, run `blender -b -t 2 -P tools/fleet.py`. The generated GLB is already included.
 

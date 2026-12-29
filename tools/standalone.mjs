@@ -24,6 +24,9 @@ let html = template
   .replace(/<link rel="stylesheet"[^>]*>/, () => '<style>' + css + '</style>')
 for (const [path, mime] of Object.entries({
   'cover.png': 'image/png',
+  'fall.mp3': 'audio/mpeg',
+  'earth.jpg': 'image/jpeg',
+  'clouds.png': 'image/png',
   'sky.png': 'image/png',
   'fleet.glb': 'model/gltf-binary',
   'crest.svg': 'image/svg+xml',

@@ -57,6 +57,7 @@ async function scenario(mobile) {
         step.call(this, c)
       }
     })
+    await click('[data-action=battle]')
     await click('#launch')
     await wait('#cinematic')
     await click('[data-action=skip]')

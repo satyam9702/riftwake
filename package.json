@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:story": "node tests/story-browser.mjs",
     "test:browser": "node tests/browser.mjs",
     "standalone": "node tools/standalone.mjs"
   },

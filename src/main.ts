@@ -1,3 +1,4 @@
+import { opening, endings, type Outcome } from './fall.ts'
 import { steering } from './controls.ts'
 import { descriptions, Battle, Ship, STEP, groups, neutral, clamp, type Wing } from './battle.ts'
 import { HUD, el, icon, timestamp } from './hud.ts'
@@ -25,6 +26,7 @@ const saved = {
   quality: 'Auto',
   sensitivity: 1,
   autoFire: false,
+  outcome: undefined as Outcome | undefined,
   stats: { best: 0, wins: 0, battles: 0, damage: 0, lost: 0 } as Stats,
 }
 try {
@@ -35,6 +37,35 @@ function store() {
     localStorage.setItem('riftwake-v1', JSON.stringify(saved))
   } catch {}
 }
+let story = true
+function chooseStory(useStory: boolean) {
+  story = useStory
+  for (const button of document.querySelectorAll('#missions button'))
+    button.setAttribute(
+      'aria-pressed',
+      String(button.getAttribute('data-action') === (story ? 'story' : 'battle')),
+    )
+  el('chapter').textContent = story ? 'Chapter 01' : 'Skirmish'
+  el('duration').textContent = story ? '1–2 min' : '5–8 min'
+  $('#brief h1').innerHTML = story ? 'The <strong>Fall</strong>' : 'Operation<br><strong>Breakwater</strong>'
+  $('#brief p').textContent = story
+    ? 'Earth has fallen. Carry the jump codes to Ark Royal before the invasion fleet cuts off your escape.'
+    : 'Break the enemy blockade and destroy the dreadnought. Keep your carrier alive.'
+  $('.place div').innerHTML = story
+    ? '<small>Sol  /  2187</small>Earth orbit'
+    : '<small>Sector 07</small>Vesper Reach'
+  el('record').textContent =
+    story && saved.outcome
+      ? 'Last crossing  /  Valkyrie ' +
+        { left: 'left behind', lost: 'lost', rescued: 'rescued' }[saved.outcome]
+      : ''
+  launch.querySelector('span')!.textContent = story
+    ? saved.outcome
+      ? 'Replay chapter'
+      : 'Start chapter'
+    : 'Launch mission'
+}
+chooseStory(true)
 function sound() {
   audio.volume(saved.mute ? 0 : saved.volume / 100)
   const btn = $('[data-action=sound]')
@@ -42,6 +73,13 @@ function sound() {
   btn.setAttribute('aria-pressed', String(!saved.mute))
 }
 sound()
+const waves = document.querySelector('.waves')!
+for (let i = 0; i < 73; i++) {
+  const bar = document.createElement('i')
+  bar.style.setProperty('--h', 4 + ((i * 17) % 27) + Math.floor(19 * (1 - Math.abs(i - 36) / 36)) + 'px')
+  bar.style.setProperty('--d', -((i * 13) % 40) / 10 + 's')
+  waves.appendChild(bar)
+}
 for (let i = 0; i < 48; i++) {
   const d = document.createElement('i')
   d.style.cssText =
@@ -122,6 +160,10 @@ function pause(value: boolean) {
   clear()
 }
 function setMode(p?: Ship) {
+  if (b.fall?.phase === 'rally' && !p) {
+    hud.notify('Reach Ark Royal to unlock Fleet')
+    return
+  }
   clear()
   b.fly(p)
   if (p) {
@@ -151,6 +193,7 @@ function order(target: Ship) {
   if (b.pilot) {
     if (target === b.dread && b.shielded) target = b.gens.find((g) => g.alive)!
     b.track(target)
+    if (!b.tracking || b.priority !== target) return
     hud.mouse.x = -1
     hud.notify('Tracking · ' + target.name, 1.3)
     return
@@ -169,6 +212,13 @@ function ready() {
   el('hud').hidden = false
   intro = 0
   acc = 0
+  audio.stopOpening()
+  if (b.fall) {
+    b.fall.launch()
+    el('fireLabel').textContent = saved.autoFire ? 'Auto' : 'Fire'
+    el<HTMLInputElement>('thrust').value = '44'
+    return
+  }
   hud.notify(
     touch
       ? 'Select a squadron, then tap an enemy or destination'
@@ -179,6 +229,7 @@ function ready() {
 async function start() {
   if (loading) return
   loading = true
+  if (story) audio.prepareOpening()
   launch.disabled = true
   el('error').textContent = ''
   launch.querySelector('span')!.textContent = 'Deploying…'
@@ -191,20 +242,26 @@ async function start() {
       v = scene
       quality()
     }
-    b = new Battle()
+    b = new Battle(story)
     select('Alpha')
     v.reset(b)
     pause(false)
     acc = 0
     outro = 0
-    intro = 5.4
+    intro = story ? 17 : 5.4
+    if (story) audio.syncOpening(0, false)
     state = 'intro'
     b.priority = undefined
     hud.notify('')
     el('hud').hidden = true
     film.hidden = false
-    film.querySelector('h2')!.textContent = 'Operation Breakwater'
-    el('cinemaText').innerText = 'Protect the carrier. Break the blockade.'
+    film.classList.toggle('story', story)
+    film.querySelector('small')!.textContent = story ? 'Earth orbit  /  2187' : 'Vesper Reach  /  Sector 07'
+    film.querySelector('h2')!.textContent = story ? 'The Fall' : 'Operation Breakwater'
+    film.querySelector('button')!.hidden = false
+    el('jumpFlash').hidden = true
+    film.style.setProperty('--fade', '0')
+    el('cinemaText').innerText = story ? opening[0][2] : 'Protect the carrier. Break the blockade.'
     menu.hidden = true
     game.hidden = false
     document.body.classList.add('playing')
@@ -220,12 +277,14 @@ async function start() {
       'Could not load the fleet. Check your connection and enable WebGL 2, then retry.'
   } finally {
     launch.disabled = false
-    launch.querySelector('span')!.textContent = 'Launch mission'
+    chooseStory(story)
     loading = false
   }
 }
 function back() {
   state = 'menu'
+  audio.stopOpening()
+  chooseStory(story)
   clear()
   closeDialog()
   game.hidden = true
@@ -249,10 +308,15 @@ function show(kind: string) {
   modal.hidden = false
   clear()
   audio.update(false, false, 0)
-  el('close').hidden = kind === 'report'
+  el('close').hidden = kind === 'report' || kind === 'choice'
   const inGame = state !== 'menu'
   let html = ''
-  if (kind === 'systems') {
+  if (kind === 'choice') {
+    html =
+      '<small>Distress call  /  Valkyrie</small><h2 id="modalName">One ship short</h2><p>“Our jump drive is gone, Admiral. Take the civilians. We’ll hold the line.”</p><p>Captain Ilyan has 312 crew aboard. Holding the gate exposes Ark Royal to the next wave.</p><div class="choice">' +
+      '<button data-action="rescue"><strong>Rescue Valkyrie</strong><span>Destroy three torpedo boats in 42 seconds. Miss the window and the whole convoy is lost.</span></button>' +
+      '<button data-action="escape"><strong>Jump now</strong><span>Get 87,000 civilians clear. Leave Valkyrie behind.</span></button></div>'
+  } else if (kind === 'systems') {
     const all = [...b.gens, ...b.systems]
     html =
       '<small>Dreadnought · ' +
@@ -342,7 +406,9 @@ function show(kind: string) {
         ]
     html =
       '<div class="guide-head"><small>Field manual</small><h2 id="modalName">Controls</h2></div>' +
-      '<p>Stop the bombers, then send all three groups forward. Destroy both generators to breach the dreadnought. Use Systems to target weak points. Every 80 seconds the siege cannon fires. Tap Target conduit during the 20-second charge to send your group or track it in flight.</p>' +
+      (story
+        ? '<p>Tap Ark Royal or press T to fly home with the codes. After rendezvous, track each jammer and fire, or return to Fleet and order your squadrons to attack. If you attempt a rescue, use EMP (X) once to disable enemy weapons for nine seconds.</p>'
+        : '<p>Stop the bombers, then send all three groups forward. Destroy both generators to breach the dreadnought. Use Systems to target weak points. Every 80 seconds the siege cannon fires. Tap Target conduit during the 20-second charge to send your group or track it in flight.</p>') +
       '<div class="guide"><section><small>Fleet command</small>' +
       ['Select group', 'Move / attack', 'Orbit / zoom', 'Tactical pause', 'Pilot fighter']
         .map((k, i) => row(k, nav[i]))
@@ -358,6 +424,22 @@ function show(kind: string) {
         : 'T toggles tracking. Arrows override tracking. Shift-drag to pan. Press a squadron number twice to focus. E engages, D defends, G regroups and C resets the fleet view. X opens Systems.') +
       ' Enable auto-fire in Settings to fire plasma on lock.</p>' +
       actions(button(previous === 'settings' ? 'settings' : 'close', 'Got it', true))
+  } else if (kind === 'report' && b.fall) {
+    const f = b.fall,
+      win = b.result === 'Victory' && f.outcome
+    html =
+      '<small>Chapter 01  /  The Fall</small><h2 id="modalName">' +
+      (win ? 'Jump complete' : 'Signal lost') +
+      '</h2><p>' +
+      (win ? endings[f.outcome!] : f.reason) +
+      '</p>' +
+      (win
+        ? row('Civilians evacuated', '87,000') +
+          row('Valkyrie crew saved', f.outcome === 'rescued' ? '312' : '0')
+        : '') +
+      row('Time in orbit', timestamp(b.time)) +
+      (win ? row('Transmission origin', 'Earth · 2201') : '') +
+      actions(button('launch', win ? 'Replay chapter' : 'Try again', true), button('menu', 'Main menu'))
   } else if (kind === 'report') {
     const loss = b.ships.filter((s) => !s.alive && !s.enemy).length,
       st = saved.stats
@@ -421,6 +503,15 @@ function finish() {
   el('hud').hidden = true
   hud.ctx.clearRect(0, 0, innerWidth, innerHeight)
   clear()
+  if (b.fall) {
+    if (b.result === 'Victory') {
+      saved.outcome = b.fall.outcome
+      store()
+      audio.effect('jump')
+      el('jumpFlash').hidden = false
+    }
+    return
+  }
   const st = saved.stats
   st.battles++
   st.damage += Math.floor(b.damage)
@@ -432,6 +523,22 @@ function finish() {
   store()
 }
 function action(a: string) {
+  if (a === 'report' && state === 'outro') {
+    endTransmission()
+    return
+  }
+  if ((a === 'story' || a === 'battle') && state === 'menu' && !loading) {
+    chooseStory(a === 'story')
+    return
+  }
+  if (dialog === 'choice') {
+    if (a === 'rescue' || a === 'escape') {
+      b.fall!.decide(a === 'rescue')
+      closeDialog()
+      acc = 0
+    }
+    return
+  }
   if (a === 'sound') {
     saved.mute = !saved.mute
     sound()
@@ -440,9 +547,13 @@ function action(a: string) {
   } else if (a === 'launch') void start()
   else if (a === 'skip' && state === 'intro') ready()
   else if (a === 'menu') back()
-  else if (a === 'close' && dialog !== 'report') closeDialog()
+  else if (a === 'close' && dialog !== 'report' && dialog !== 'choice') closeDialog()
   else if (['help', 'settings', 'restart', 'quit'].includes(a)) show(a)
   else if (playing()) {
+    if ((a === 'systems' || a === 'emp') && b.fall) {
+      if (!paused) b.fall.emp()
+      return
+    }
     if (a === 'track' && b.pilot) {
       if (b.tracking) b.stopTracking()
       else b.track()
@@ -512,12 +623,17 @@ document.addEventListener('click', (e) => {
   if (node.dataset.target) order(b.ships[Number(node.dataset.target)])
 })
 modal.addEventListener('click', (e) => {
-  if (e.target === modal && dialog !== 'report') closeDialog()
+  if (e.target === modal && dialog !== 'report' && dialog !== 'choice') closeDialog()
 })
 window.addEventListener('keydown', (e) => {
   const k = e.code
   if (!modal.hidden) {
-    if (k === 'Escape' && dialog !== 'report') closeDialog()
+    if (k === 'Escape' && dialog !== 'report' && dialog !== 'choice') closeDialog()
+    return
+  }
+  if (!el('transmission').hidden && ['Space', 'Escape', 'Enter'].includes(k)) {
+    e.preventDefault()
+    endTransmission()
     return
   }
   if (state === 'intro' && ['Space', 'Escape', 'Enter'].includes(k)) {
@@ -560,6 +676,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     clear()
     audio.update(false, false, 0)
+    if (state === 'intro') audio.stopOpening()
     if (playing()) pause(true)
   }
 })
@@ -764,42 +881,82 @@ function readFlight() {
   controls.fire = held.has('fire') || keys.has('KeyJ') || queuedFire
   controls.missile = held.has('missile') || keys.has('KeyE') || queuedMissile
 }
+function endTransmission() {
+  el('transmission').hidden = true
+  state = 'report'
+  show('report')
+}
+let lastRadio = ''
 function frame(now: number) {
   requestAnimationFrame(frame)
   const dt = clamp((now - last) / 1000, 0, 0.45)
   last = now
+  if (story && state === 'intro') audio.syncOpening(17 - intro, rotated() || document.hidden)
   if (!v || state === 'menu' || state === 'report' || !modal.hidden || rotated()) {
     if (v && rotated() && state !== 'menu') audio.update(false, false, 0)
     return
   }
   const sim = paused ? 0 : dt
   if (state === 'intro') {
+    if (document.hidden) return
     intro -= dt
-    if (intro < 2.6)
+    if (b.fall) {
+      const time = 17 - intro
+      const cue = [...opening].reverse().find((line) => line[0] <= time) ?? opening[0]
+      film.querySelector('small')!.textContent = cue[1]
+      el('cinemaText').textContent = cue[2]
+      film.style.setProperty('--fade', String(clamp((time - 1.7) / 2.4, 0, 1)))
+    } else if (intro < 2.6)
       el('cinemaText').innerText = 'Take out both shield generators, then destroy the dreadnought.'
     if (intro <= 0) ready()
   } else if (state === 'battle') {
     const piloting = !!b.pilot
     if (piloting && !paused) readFlight()
     acc += sim
-    while (acc >= STEP && !b.result) {
+    while (acc >= STEP && !b.result && b.fall?.phase !== 'choice') {
       b.step(controls)
       queuedFire = queuedMissile = false
       acc -= STEP
+    }
+    if (b.fall?.talking && b.fall.radio !== lastRadio) {
+      lastRadio = b.fall.radio
+      audio.effect('radio')
     }
     if (piloting && !b.pilot) clear()
 
     for (const event of b.events) {
       if (event.text) hud.notify(event.text)
+      if (event.type === 'emp') audio.effect('alert')
       audio.effect(event.type, event.ship === b.pilot)
       v.effect(event, b)
     }
     b.events.length = 0
-    if (b.result) finish()
+    if (b.fall?.phase === 'choice') {
+      acc = 0
+      show('choice')
+      audio.effect('alert')
+    } else if (b.result) finish()
     else if (!chosen?.alive) select(b.members(wing).length ? wing : groups.find((g) => b.members(g).length)!)
   } else if (state === 'outro') {
     outro += dt
-    if (outro >= 3.4) {
+    if (b.fall && b.result === 'Victory') {
+      el('jumpFlash').style.opacity = String(
+        clamp((outro - 2.75) * 1.35, 0, 1) * clamp((4.65 - outro) * 1.1, 0, 1),
+      )
+    }
+    if (b.fall && b.result === 'Victory' && outro >= 4.3) {
+      el('jumpFlash').hidden = true
+      const signal = el('transmission')
+      if (signal.hidden) {
+        signal.hidden = false
+        audio.update(false, false, 0)
+        audio.effect('transmission')
+      }
+      if (outro >= 15.5) endTransmission()
+      return
+    }
+    if (outro >= 3.4 && !(b.fall && b.result === 'Victory')) {
+      el('jumpFlash').hidden = true
       state = 'report'
       show('report')
       return
@@ -807,7 +964,11 @@ function frame(now: number) {
   }
   v.draw(b, dt, sim, intro, outro, state === 'battle' ? STEP - acc : 0)
   if (state === 'battle') hud.draw(b, v, wing, chosen)
-  audio.update(!paused, !b.shielded || !!b.pilot, b.pilot?.vel.length() || 0)
+  audio.update(
+    !paused && modal.hidden && !(story && state === 'intro'),
+    !b.shielded || !!b.pilot,
+    b.pilot?.vel.length() || 0,
+  )
   if (saved.quality === 'Auto' && state === 'battle' && !paused) {
     frames++
     elapsed += dt

@@ -1,3 +1,4 @@
+import { Fall } from './fall.ts'
 import { Vector3 as V, MathUtils } from 'three'
 export const STEP = 1 / 60
 export const groups = ['Alpha', 'Bravo', 'Frigates'] as const
@@ -42,7 +43,7 @@ export type Shot = {
   siege?: boolean
 }
 export type GameEvent = {
-  type: 'burst' | 'impact' | 'plasma' | 'missile' | 'alert' | 'breach'
+  type: 'emp' | 'burst' | 'impact' | 'plasma' | 'missile' | 'alert' | 'breach'
   ship: Ship
   at: V
   text?: string
@@ -110,6 +111,7 @@ export const descriptions = {
   Conduit: 'Interrupt this siege shot',
 }
 export class Battle {
+  fall?: Fall
   systems: Ship[]
   engines: Ship
   launchers: Ship
@@ -131,11 +133,18 @@ export class Battle {
     const chosen =
       target ??
       this.priority ??
+      this.fall?.targets.find((s) => s.alive) ??
       this.lock ??
       this.ships
         .filter((s) => s.enemy && this.exposed(s) && s.kind !== 'system')
         .sort((a, b) => rank(a) - rank(b))[0]
-    if (!chosen?.enemy || !this.exposed(chosen)) return
+    if (
+      !chosen ||
+      (!chosen.enemy && !(this.fall?.phase === 'rally' && chosen === this.carrier)) ||
+      !this.exposed(chosen)
+    )
+      return
+    if (this.fall && this.throttle === 0) this.throttle = 44
     this.priority = chosen
     this.tracking = true
   }
@@ -209,7 +218,7 @@ export class Battle {
   members(w: Wing) {
     return this.ships.filter((s) => s.wing === w && s.alive)
   }
-  constructor() {
+  constructor(campaign = false) {
     const add = (kind: Kind, name: string, x: number, y: number, z: number, enemy = false, wing?: Wing) => {
       const ship = new Ship(this.ships.length, kind, name, vec(x, y, z), enemy, wing)
       if (wing) ship.index = this.members(wing).length
@@ -261,6 +270,7 @@ export class Battle {
       Bravo: { type: 'Engage' },
       Frigates: { type: 'Engage' },
     }
+    if (campaign) this.fall = new Fall(this, add)
   }
   command(w: Wing, order: Order) {
     if (
@@ -304,7 +314,7 @@ export class Battle {
   }
   private hit(s: Ship, damage: number, p: V) {
     this.event('impact', s, p)
-    if (!this.exposed(s)) return
+    if (!this.exposed(s) || (s === this.fall?.valkyrie && this.fall.phase !== 'rescue')) return
     if (s.enemy) this.damage += Math.min(s.hp + s.shield, damage)
     s.last = this.time
     const soak = Math.min(s.shield, damage)
@@ -323,6 +333,7 @@ export class Battle {
         if (s === this.reactor) this.hit(this.dread, this.dread.max * 0.4, s.pos)
       } else if (s.enemy) this.kills++
       if (
+        !this.fall &&
         s.kind === 'bomber' &&
         !this.ships.some((t) => t.alive && t.kind === 'bomber') &&
         this.orders.Alpha.type === 'Defend'
@@ -346,7 +357,8 @@ export class Battle {
     const order = s.wing && this.orders[s.wing]
     if (order?.type === 'Attack' && order.target.alive)
       return order.target === this.dread && this.shielded ? this.closestGen(s) : order.target
-    if (s.kind === 'bomber') return this.carrier
+    if (s.kind === 'bomber')
+      return this.fall?.valkyrie.alive && this.fall.hunters.includes(s) ? this.fall.valkyrie : this.carrier
     let best: Ship | undefined,
       score = Infinity
     for (const t of this.ships) {
@@ -500,7 +512,7 @@ export class Battle {
       const dot = d.normalize().dot(dir)
       const sticky = previous === other
       if (dot < (sticky ? 0.93 : 0.953)) continue
-      if (tracked && tracked !== other) continue
+      if (tracked?.enemy && tracked !== other) continue
       const a =
         dot + (sticky ? 0.014 : 0) + (this.priority === other ? 0.1 : other === this.conduit ? 0.009 : 0)
       if (a > score) {
@@ -548,10 +560,10 @@ export class Battle {
     }
   }
   step(c: Control) {
-    if (this.result) return
+    if (this.result || this.fall?.phase === 'choice') return
     this.tick++
     this.time = this.tick * STEP
-    this.systemsStep()
+    if (!this.fall) this.systemsStep()
     for (const s of this.ships) {
       if (!s.alive) continue
       s.shot -= STEP
@@ -596,6 +608,10 @@ export class Battle {
         missile: true,
         siege: true,
       })
+    }
+    if (this.fall) {
+      this.fall.update()
+      return
     }
     if (!this.carrier.alive || !this.ships.some((s) => s.alive && s.wing)) this.result = 'Defeat'
     else if (!this.dread.alive) this.result = 'Victory'
