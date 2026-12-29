@@ -1,0 +1,568 @@
+import * as T from 'three'
+import { unwrap, armor as base, simple, jetMaterial, atmosphere } from './materials.ts'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
+import { Battle, Ship, vec, clamp, type GameEvent } from './battle.ts'
+
+type Particle = {
+  mesh: T.Object3D
+  v: T.Vector3
+  duration: number
+  life: number
+  kind: 'shock' | 'fire' | 'sparks' | 'debris' | 'shield'
+  size: number
+}
+const length = {
+  fighter: 1,
+  bomber: 1.35,
+  interceptor: 0.95,
+  frigate: 4.2,
+  carrier: 9.2,
+  dread: 12,
+  destroyer: 4,
+  generator: 1,
+}
+const Z = vec(0, 0, 1)
+const turn = new T.Euler(0, 0, 0, 'YXZ')
+const dummy = new T.Object3D()
+const blue = 0x29ceff,
+  red = 0xff4224
+const ring = new T.RingGeometry(0.97, 1, 60),
+  rock = new T.IcosahedronGeometry(1, 0)
+const orb = new T.SphereGeometry(1, 20, 14)
+const shard = new T.BoxGeometry(1.24, 0.43, 2.21)
+const mat = (color: number) =>
+  new T.MeshBasicMaterial({
+    color,
+    transparent: true,
+    depthWrite: false,
+    blending: T.AdditiveBlending,
+    side: T.DoubleSide,
+  })
+
+const metal = new T.MeshStandardMaterial({ color: 0x53607a, metalness: 0.66, roughness: 0.47 })
+const gun = new T.CylinderGeometry(1.3, 1.08, 12, 9).rotateX(Math.PI / 2).translate(0, 0, -6)
+const glowCanvas = document.createElement('canvas')
+glowCanvas.width = glowCanvas.height = 128
+const ctx = glowCanvas.getContext('2d')!,
+  g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64)
+for (const [r, a] of [
+  [0, 1],
+  [0.12, 0.94],
+  [0.28, 0.39],
+  [0.5, 0.12],
+  [1, 0],
+])
+  g.addColorStop(r, 'rgba(255,255,255,' + a + ')')
+ctx.fillStyle = g
+ctx.fillRect(0, 0, 128, 128)
+const glowMap = new T.CanvasTexture(glowCanvas)
+function glow(color: number, size: number) {
+  const m = new T.SpriteMaterial({
+    map: glowMap,
+    color,
+    transparent: true,
+    depthWrite: false,
+    blending: T.AdditiveBlending,
+  })
+  m.color.multiplyScalar(2.45)
+  const sp = new T.Sprite(m)
+  sp.scale.setScalar(size)
+  return sp
+}
+const boltGeo = new T.CylinderGeometry(0.42, 1, 1, 6).rotateX(Math.PI / 2)
+function makeBolts() {
+  const m = new T.InstancedMesh(boltGeo, new T.MeshBasicMaterial({ color: 0xffffff }), 512)
+  m.frustumCulled = false
+  return m
+}
+const engineGeometry = new T.CylinderGeometry(0.02, 0.68, 1, 10, 1, true)
+  .rotateX(Math.PI / 2)
+  .translate(0, 0, 0.5)
+const engines = [jetMaterial(false), jetMaterial(true)]
+const beacon = new T.MeshBasicMaterial({ color: 0xff6129 })
+beacon.color.multiplyScalar(3)
+const coil = new T.TorusGeometry(14, 2.4, 8, 28)
+const bubble = new T.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  blending: T.AdditiveBlending,
+  vertexShader: `varying float rim;
+ void main(){vec4 v=modelViewMatrix*vec4(position,1.0);
+ rim=pow(1.-abs(dot(normalize(normalMatrix*normal),normalize(v.xyz))),2.4);
+ gl_Position=projectionMatrix*v;}`,
+  fragmentShader: `varying float rim; void main(){gl_FragColor=vec4(1.,.115,.04,.034+rim*.54);}`,
+})
+export class View {
+  renderer: T.WebGLRenderer
+  scene = new T.Scene()
+  camera = new T.PerspectiveCamera(56, 1, 0.65, 10500)
+  composer?: EffectComposer
+  high = false
+  ratio = 1
+  sun = new T.DirectionalLight(0xffe6ce, 3.6)
+  yaw = 1.01
+  tilt = 0.98
+  distance = 1040
+  focus = vec(0, 0, 62)
+  point = vec(0, 0, 62)
+  private hulls = new Map<string, T.Mesh>()
+  ships: T.Group[] = []
+  private particles: Particle[] = []
+  private bolts = makeBolts()
+  private shield = new T.Mesh(orb, bubble)
+  private gate = new T.Group()
+  private rocks = new T.Group()
+  private shake = 0
+  private targetShip?: Ship
+  private transition = 0
+  private start = vec()
+  private rot = new T.Quaternion()
+  private skyBase = new T.MeshBasicMaterial({ side: T.BackSide, depthWrite: false, fog: false })
+  private sky = new T.Mesh<T.SphereGeometry, T.Material>(new T.SphereGeometry(8500, 64, 44), this.skyBase)
+  private env?: T.Texture
+  private bounds = vec()
+  private time = 0
+  constructor(canvas: HTMLCanvasElement) {
+    this.renderer = new T.WebGLRenderer({
+      canvas,
+      antialias: false,
+      powerPreference: 'high-performance',
+      alpha: false,
+    })
+    this.renderer.toneMapping = T.ACESFilmicToneMapping
+    this.renderer.toneMappingExposure = 1.14
+    this.renderer.shadowMap.type = T.PCFSoftShadowMap
+    this.sky.scale.x = -1
+    this.sky.material.side = T.BackSide
+    this.sky.renderOrder = -10
+    this.scene.add(
+      this.sky,
+      this.sun,
+      this.sun.target,
+      new T.HemisphereLight(0xc3e5ff, 0x737997, 1.49),
+      this.bolts,
+      this.shield,
+      this.gate,
+      this.rocks,
+    )
+    this.sun.castShadow = true
+    this.sun.position.set(-385, 525, -245)
+    this.sun.shadow.mapSize.set(1024, 1024)
+    this.sun.shadow.normalBias = 0.18
+    Object.assign(this.sun.shadow.camera, {
+      left: -190,
+      right: 190,
+      top: 190,
+      bottom: -190,
+      near: 5,
+      far: 1200,
+    })
+    const rim = new T.DirectionalLight(0x65d9ff, 2)
+    rim.position.set(1, 0.4, 1)
+    this.scene.add(rim)
+    this.shield.scale.set(88, 67, 135)
+    this.asteroids()
+    const gate = new T.Mesh(new T.TorusGeometry(125, 5, 8, 72), metal)
+    const gateGlow = new T.Mesh(new T.TorusGeometry(118, 1.8, 8, 90), mat(blue))
+    gateGlow.material.color.multiplyScalar(3)
+    this.gate.add(gate, gateGlow)
+    this.gate.position.set(0, 0, 806)
+    for (let i = 0; i < 12; i++) {
+      const a = (i * Math.PI) / 6,
+        light = glow(blue, 42)
+      light.position.set(Math.cos(a) * 119, Math.sin(a) * 119, 0)
+      this.gate.add(light)
+    }
+    this.quality(false)
+    this.resize()
+  }
+  async load() {
+    const [file, texture] = await Promise.all([
+      new GLTFLoader().loadAsync('/fleet.glb'),
+      new T.TextureLoader().loadAsync('/sky.png'),
+    ])
+    texture.colorSpace = T.SRGBColorSpace
+    this.skyBase.map = texture
+    this.skyBase.needsUpdate = true
+    atmosphere.uniforms.map.value = texture
+    texture.wrapS = T.RepeatWrapping
+    const image = document.createElement('canvas')
+    image.width = 256
+    image.height = 128
+    image.getContext('2d')!.drawImage(texture.image, 0, 0, 256, 128)
+    this.env = new T.CanvasTexture(image)
+    this.env.mapping = T.EquirectangularReflectionMapping
+    this.env.colorSpace = T.SRGBColorSpace
+    this.scene.environmentIntensity = 1.3
+    file.scene.traverse((o) => {
+      if (o instanceof T.Mesh) {
+        unwrap(o.geometry)
+        o.material = base
+        o.castShadow = true
+        o.receiveShadow = true
+        this.hulls.set(o.name, o)
+      }
+    })
+  }
+  private asteroids() {
+    const seed = T.MathUtils.seededRandom
+    seed(7848)
+    for (let k = 0; k < 4; k++) {
+      const geo = new T.IcosahedronGeometry(1, k === 0 ? 2 : 1)
+      const a = geo.attributes.position
+      for (let i = 0; i < a.count; i++) {
+        const p = vec().fromBufferAttribute(a, i)
+        p.multiplyScalar(
+          0.83 + 0.24 * Math.sin(5 * p.x + k) * Math.cos(6 * p.z - 4 * p.y) + 0.08 * Math.cos(p.y * 15 + k),
+        )
+        a.setXYZ(i, p.x, p.y, p.z)
+      }
+      geo.computeVertexNormals()
+      const inst = new T.InstancedMesh(
+        geo,
+        new T.MeshLambertMaterial({ color: 0x485366, flatShading: true }),
+        380,
+      )
+      for (let i = 0; i < 380; i++) {
+        const x = (seed() > 0.5 ? 1 : -1) * (480 + seed() * 2300),
+          y = seed() * 1200 - 1020,
+          z = seed() * 3800 - 2000
+        dummy.position.set(x, Math.abs(x) < 1200 ? y - 790 : y, z)
+        dummy.rotation.set(seed() * 6, seed() * 6, seed() * 6)
+        const r = 2 + Math.pow(seed(), 5) * 63
+        dummy.scale.set(r, r * (0.42 + seed()), r * (0.7 + seed()))
+        dummy.updateMatrix()
+        inst.setMatrixAt(i, dummy.matrix)
+      }
+      inst.computeBoundingSphere()
+      this.rocks.add(inst)
+    }
+    const stars = new T.BufferGeometry(),
+      coords = []
+    for (let i = 0; i < 2900; i++)
+      coords.push((seed() - 0.5) * 4300, (seed() - 0.5) * 3300, (seed() - 0.5) * 4300)
+    stars.setAttribute('position', new T.Float32BufferAttribute(coords, 3))
+    this.scene.add(
+      new T.Points(
+        stars,
+        new T.PointsMaterial({
+          color: 0xb7deff,
+          size: 1.2,
+          transparent: true,
+          opacity: 0.69,
+          blending: T.AdditiveBlending,
+        }),
+      ),
+    )
+  }
+  private build(s: Ship) {
+    const group = new T.Group(),
+      model = this.hulls.get(s.kind)?.clone()
+    if (model) {
+      model.scale.setScalar(length[s.kind])
+      group.add(model)
+      const big = s.radius > 20,
+        ratio = s.kind === 'carrier' || s.kind === 'dread' ? 1.32 : 1
+      const places = big
+        ? [
+            [0.63 * ratio, 9.34, 0.62 * ratio],
+            [1.87 * ratio, 9.34, 0.62 * ratio],
+          ]
+        : [
+            [1.92, 8.22, 0.92],
+            [
+              s.kind === 'bomber' ? 4.62 : 5.87,
+              s.kind === 'bomber' ? 7.7 : 6.1,
+              s.kind === 'bomber' ? 1 : 0.46,
+            ],
+          ]
+      for (const [x, z, r] of places)
+        for (const sign of [-1, 1]) {
+          const sp = glow(s.enemy ? red : blue, r * 8.4)
+          sp.position.set(x * sign, 0, z + 0.13)
+          const jet = new T.Mesh(engineGeometry, engines[+s.enemy])
+          jet.position.copy(sp.position)
+          jet.scale.set(r, r, r * 4)
+          jet.name = 'jet'
+          jet.userData.r = r
+          model.add(sp, jet)
+        }
+      if (big) {
+        const turret = new T.Mesh(gun, metal)
+        turret.name = 'turret'
+        turret.position.set(0, 1.8 * length[s.kind], -3.5 * length[s.kind])
+        turret.scale.setScalar(length[s.kind] * 0.23)
+        group.add(turret)
+      }
+    } else {
+      const ball = new T.Mesh(orb, beacon)
+      ball.scale.setScalar(9)
+      const hoop = new T.Mesh(coil, metal),
+        cross = new T.Mesh(coil, metal)
+      cross.rotation.y = 1.57
+      group.add(ball, hoop, cross, glow(0xff4b24, 54))
+    }
+    this.scene.add(group)
+    return group
+  }
+  reset(b: Battle) {
+    this.point.set(0, 0, 62)
+    this.focus.copy(this.point)
+    this.yaw = 1.01
+    this.tilt = 0.98
+    this.distance = 1040
+    this.shake = 0
+    this.targetShip = undefined
+    this.transition = 0
+    this.time = 0
+    this.particles.forEach((f) => this.remove(f.mesh))
+    this.particles = []
+    if (!this.ships.length) this.ships = b.ships.map((s) => this.build(s))
+  }
+  quality(high: boolean) {
+    this.high = high
+    this.sky.material = high ? atmosphere : this.skyBase
+    this.renderer.shadowMap.enabled = high
+    this.scene.environment = high ? (this.env ?? null) : null
+    if (high && !this.composer) {
+      this.composer = new EffectComposer(this.renderer)
+      this.composer.addPass(new RenderPass(this.scene, this.camera))
+      this.composer.addPass(new UnrealBloomPass(new T.Vector2(512, 320), 0.48, 0.42, 1.18))
+      this.composer.addPass(new OutputPass())
+    }
+    this.rocks.children.forEach((o) => ((o as T.InstancedMesh).count = high ? 320 : 52))
+    this.ratio = high ? Math.min(devicePixelRatio, 1.5) : Math.min(devicePixelRatio, 1.02)
+    this.resize()
+  }
+  resize() {
+    const { innerWidth: w, innerHeight: h } = window
+    this.camera.aspect = w / h
+    this.camera.updateProjectionMatrix()
+    this.renderer.setPixelRatio(this.ratio)
+    this.renderer.setSize(w, h, false)
+    this.composer?.setPixelRatio(this.ratio)
+    this.composer?.setSize(w, h)
+  }
+  project(p: T.Vector3) {
+    const n = p.clone().project(this.camera)
+    return {
+      x: ((n.x + 1) * innerWidth) / 2,
+      y: ((1 - n.y) * innerHeight) / 2,
+      on: n.z < 1 && n.z > 0 && Math.abs(n.x) < 1 && Math.abs(n.y) < 1,
+      back: n.z > 1,
+    }
+  }
+  ground(x: number, y: number) {
+    const r = new T.Raycaster()
+    r.setFromCamera(new T.Vector2((x * 2) / innerWidth - 1, 1 - (y * 2) / innerHeight), this.camera)
+    return r.ray.intersectPlane(new T.Plane(vec(0, 1, 0), 0), vec())?.clampLength(0, 850)
+  }
+  private spawn(
+    mesh: Particle['mesh'],
+    at: T.Vector3,
+    size: number,
+    duration: number,
+    kind: Particle['kind'],
+    v = vec(),
+  ) {
+    mesh.position.copy(at)
+    this.scene.add(mesh)
+    this.particles.push({ mesh, life: 0, duration, kind, size, v })
+  }
+  private remove(m: T.Object3D) {
+    this.scene.remove(m)
+    if (m instanceof T.Sprite || m instanceof T.Mesh) m.material.dispose()
+  }
+  effect(e: GameEvent, b: Battle) {
+    const s = e.ship,
+      r = s.radius,
+      c = s.enemy ? red : blue
+    if (e.type === 'impact') {
+      this.spawn(glow(c, 1), e.at, Math.min(24, r * 1.4), 0.27, 'sparks')
+      if (s.shield > 0 || (s === b.dread && b.shielded)) {
+        const m = new T.Mesh(orb, mat(c))
+        m.material.wireframe = true
+        this.spawn(m, s.pos, r * 1.13, 0.18, 'shield', s.vel.clone())
+      }
+      if (s === b.pilot) this.shake = 0.32
+    }
+    if (e.type === 'burst') {
+      if (s.wing) this.bounds.copy(e.at)
+      this.shake = s.radius > 20 ? 2.45 : 0.3
+      this.spawn(new T.Mesh(ring, mat(0xff9b45)), e.at, r * 4, 0.98, 'shock')
+      this.spawn(glow(0xff8420, 1), e.at, r * 7, 1.45, 'fire')
+      if (r > 24) {
+        for (const side of [-1, 1]) {
+          const point = e.at.clone().add(vec(0, 0, r * side * 0.78))
+          this.spawn(glow(0xff5a12, 1), point, r * 4, 2.35, 'fire')
+          this.spawn(new T.Mesh(ring, mat(0xffc685)), point, r * 2.7, 1.62, 'shock')
+        }
+      }
+      for (let i = 0; i < (this.high ? 25 : 12); i++) {
+        const v = vec()
+          .randomDirection()
+          .multiplyScalar((Math.random() + 0.4) * r * 1.48)
+        this.spawn(glow(0xff6120, 1), e.at, r * (0.42 + Math.random()), 0.63 + Math.random(), 'sparks', v)
+        if (i % 2 === 0)
+          this.spawn(
+            new T.Mesh(r > 24 ? shard : rock, metal.clone()),
+            e.at,
+            r * 0.27,
+            3.8,
+            'debris',
+            v.clone().multiplyScalar(0.54),
+          )
+      }
+    }
+  }
+  private fx(dt: number) {
+    this.shake *= Math.exp(-6 * dt)
+    this.particles = this.particles.filter((f) => {
+      const m = f.mesh as T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>
+      const u = (f.life += dt) / f.duration
+      if (u >= 1) {
+        this.remove(m)
+        return false
+      }
+      m.position.addScaledVector(f.v, dt)
+      if (f.kind === 'shock') m.quaternion.copy(this.camera.quaternion)
+      if (f.kind === 'debris') {
+        m.rotation.x += dt * 1.3
+        m.rotation.z += dt * 3
+      }
+      m.scale.setScalar(
+        f.size *
+          (f.kind === 'shock'
+            ? u
+            : f.kind === 'fire'
+              ? Math.sin(u * Math.PI) ** 0.35
+              : f.kind === 'shield'
+                ? 1
+                : 1 - u * 0.7),
+      )
+      m.material.opacity = (1 - u) * (f.kind === 'shield' ? 0.17 : 1)
+      return true
+    })
+  }
+  private cameraStep(b: Battle, dt: number, intro: number, outro: number) {
+    const cam = this.camera,
+      p = b.pilot,
+      look = vec(),
+      pos = vec()
+    let fov = 56
+    if (p !== this.targetShip) {
+      this.start.copy(cam.position)
+      this.rot.copy(cam.quaternion)
+      this.targetShip = p
+      this.transition = 0.72
+    }
+    if (outro > 0) {
+      const center = b.result === 'Victory' ? b.dread.pos : b.carrier.alive ? this.bounds : b.carrier.pos
+      look.copy(center)
+      pos.copy(center).add(vec(-205 + outro * 22, 89 + 24 * outro, 232 + 20 * outro))
+    } else if (intro > 0) {
+      const u = 1 - intro / 5.4
+      if (u < 0.52) {
+        pos.set(-91 + u * 260, 43 + u * 70, 720 - u * 280)
+        look.set(25, 0, 350 - u * 175)
+      } else {
+        pos.set(348 - 310 * (u - 0.52), 97, -159 - 135 * (u - 0.52))
+        look.copy(b.dread.pos)
+      }
+    } else if (p) {
+      const q = new T.Quaternion().setFromEuler(turn.set(p.pitch, p.yaw, 0))
+      pos.set(0, 7.6, 26).applyQuaternion(q).add(p.pos)
+      look.set(0, 3.65, -30).applyQuaternion(q).add(p.pos)
+      fov = 65 + clamp((p.vel.length() - 80) / 5, 0, 13)
+    } else {
+      this.focus.lerp(this.point, 1 - Math.exp(-dt * 5))
+      look.copy(this.focus)
+      pos
+        .setFromSphericalCoords(
+          this.distance * Math.max(1, 1.48 / cam.aspect),
+          Math.PI / 2 - this.tilt,
+          this.yaw,
+        )
+        .add(look)
+    }
+    if (this.shake) pos.addScaledVector(vec().randomDirection(), this.shake)
+    cam.position.copy(pos)
+    cam.lookAt(look)
+    if (this.transition > 0 && outro <= 0) {
+      this.transition = Math.max(0, this.transition - dt)
+      const k = T.MathUtils.smoothstep(this.transition, 0, 0.72)
+      cam.position.lerp(this.start, k)
+      cam.quaternion.slerp(this.rot, k)
+    }
+    cam.fov = fov
+    cam.updateProjectionMatrix()
+    cam.updateMatrixWorld()
+    this.sky.position.copy(cam.position)
+    this.sky.quaternion
+      .setFromEuler(turn.set(-0.12, 0.22, 0))
+      .multiply(new T.Quaternion().setFromAxisAngle(vec(0, 1, 0), -1.18))
+    const intensity = p || intro > 0 || outro > 0 ? 0.87 : 0.41
+    this.skyBase.color.setScalar(intensity)
+    atmosphere.uniforms.time.value = this.time
+    atmosphere.uniforms.intensity.value = intensity
+    const at = p?.pos || look
+    this.sun.target.position.copy(at)
+    this.sun.position.copy(at).add(vec(-385, 525, -245))
+  }
+  draw(b: Battle, dt: number, simDt: number, intro = 0, outro = 0, interpolation = 0) {
+    this.time += simDt
+    this.cameraStep(b, dt, intro, outro)
+    for (const s of b.ships) {
+      const g = this.ships[s.id]
+      g.visible = s.alive
+      if (!s.alive) continue
+      g.position.copy(s.pos).addScaledVector(s.vel, -interpolation)
+      g.rotation.set(s.pitch, s.yaw, s.roll, 'YXZ')
+      if (s.kind === 'generator') g.rotation.set(0.36, this.time, 0.78)
+      if (s.kind !== 'generator') {
+        const lod =
+          s.pos.distanceTo(this.camera.position) >
+          length[s.kind] * (this.high ? 195 : s.radius > 45 ? 125 : 100)
+        const model = g.children[0] as T.Mesh
+        model.geometry = this.hulls.get(s.kind + (lod ? 'Lod' : ''))!.geometry
+        model.material = lod ? simple : base
+        for (let i = 0; i < model.children.length; i++) {
+          const child = model.children[i]
+          child.visible = !lod || (i < 4 && child.name !== 'jet')
+        }
+      }
+      const turret = g.children[1]
+      if (turret && s.target && s.radius > 20) {
+        const d = s.target.pos.clone().sub(s.pos).applyQuaternion(g.quaternion.clone().invert())
+        turret.quaternion.setFromUnitVectors(Z, d.normalize().negate())
+      }
+      if (s.kind !== 'generator')
+        for (const jet of g.children[0].children) {
+          if (jet.name === 'jet')
+            jet.scale.z = jet.userData.r * (4.2 + s.vel.length() * 0.09 + Math.sin(this.time * 24) * 0.37)
+        }
+    }
+    this.shield.visible = b.shielded
+    this.shield.position.copy(b.dread.pos)
+    let j = 0
+    for (const shot of b.shots) {
+      const r = shot.dmg > 500 ? 6 : shot.missile ? 2.2 : shot.from.radius > 20 ? 1.35 : 0.84
+      dummy.position.copy(shot.p)
+      dummy.quaternion.setFromUnitVectors(Z, shot.v.clone().normalize())
+      dummy.scale.set(r, r, shot.missile ? 39 : 14)
+      dummy.updateMatrix()
+      this.bolts.setMatrixAt(j, dummy.matrix)
+      this.bolts.setColorAt(j++, new T.Color(shot.from.enemy ? 0xff4422 : 0x47f6ff).multiplyScalar(5))
+    }
+    this.bolts.count = j
+    this.bolts.instanceMatrix.needsUpdate = true
+    if (this.bolts.instanceColor) this.bolts.instanceColor.needsUpdate = true
+    this.fx(simDt)
+    if (this.high) this.composer!.render(dt)
+    else this.renderer.render(this.scene, this.camera)
+  }
+}

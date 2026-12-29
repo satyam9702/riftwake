@@ -1,0 +1,27 @@
+{
+  "name": "riftwake",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:browser": "node tests/browser.mjs",
+    "standalone": "node tools/standalone.mjs"
+  },
+  "dependencies": {
+    "@fontsource/barlow-condensed": "^6.0.1",
+    "@fontsource/orbitron": "^6.0.0",
+    "@fontsource/rajdhani": "^6.0.0",
+    "@fontsource/space-grotesk": "^6.0.1",
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.180.0",
+    "playwright": "^1.66.1",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
+  }
+}

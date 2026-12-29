@@ -1,0 +1,339 @@
+import { Battle, Ship, groups, vec, clamp, type Wing } from './battle.ts'
+import type { View } from './view.ts'
+export function el<T extends HTMLElement = HTMLElement>(id: string) {
+  return document.getElementById(id) as T
+}
+export const icon = (name: string) => '<svg><use href="#' + name + '"/></svg>'
+export function timestamp(t: number) {
+  return [Math.floor(t / 60), Math.floor(t % 60)].map((n) => String(n).padStart(2, '0')).join(':')
+}
+export function bar(id: string, hp: number) {
+  el(id).style.width = clamp(hp, 0, 1) * 100 + '%'
+}
+const cyan = '#70f7ff',
+  danger = '#ff7868',
+  gold = '#ffc386'
+export class HUD {
+  ctx = el<HTMLCanvasElement>('overlay').getContext('2d')!
+  mouse = { x: -1, y: -1 }
+  touch = false
+  anchors: { x: number; y: number; ship: Ship }[] = []
+  lastFocus?: Ship
+  private lastTargets = ''
+  private lastFlash = 0
+  private lastMode = ''
+  constructor() {
+    this.resize()
+    el('squadrons').innerHTML = groups
+      .map(
+        (w, i) =>
+          '<button data-wing="' +
+          w +
+          '" title="' +
+          (i + 1) +
+          ' · Select ' +
+          w +
+          '">' +
+          icon(i === 2 ? 'frigate' : 'fighter') +
+          '<b></b><small></small></button>',
+      )
+      .join('')
+  }
+  resize() {
+    const scale = Math.min(devicePixelRatio, 2)
+    this.ctx.canvas.width = innerWidth * scale
+    this.ctx.canvas.height = innerHeight * scale
+    this.ctx.setTransform(scale, 0, 0, scale, 0, 0)
+  }
+  notify(text: string, sec = 3) {
+    el('flash').innerText = text
+    clearTimeout(this.lastFlash)
+    this.lastFlash = window.setTimeout(() => (el('flash').innerText = ''), sec * 1000)
+  }
+  pick(x: number, y: number, hostileOnly = false) {
+    let best: Ship | undefined,
+      dist = this.touch ? 30 : 21
+    for (const a of this.anchors) {
+      if (!a.ship.alive || (hostileOnly && !a.ship.enemy)) continue
+      const d = Math.hypot(a.x - x, a.y - y)
+      if (d < dist) {
+        best = a.ship
+        dist = d
+      }
+    }
+    return best
+  }
+  private drawRing(x: number, y: number, r: number, color: string, square = false) {
+    const c = this.ctx
+    c.strokeStyle = color
+    c.lineWidth = 1.45
+    c.beginPath()
+    if (square) {
+      for (const i of [-1, 1])
+        for (const j of [-1, 1]) {
+          c.moveTo(x + i * r, y + j * r * 0.46)
+          c.lineTo(x + i * r, y + j * r)
+          c.lineTo(x + i * r * 0.46, y + j * r)
+        }
+    } else c.arc(x, y, r, 0, 2 * Math.PI)
+    c.stroke()
+  }
+  private route(b: Battle, v: View, w: Wing) {
+    const c = this.ctx,
+      order = b.orders[w]
+    for (const s of b.members(w)) {
+      const p = v.project(s.pos)
+      const dest =
+        order.type === 'Move'
+          ? order.point
+          : 'target' in order
+            ? order.target.pos
+            : order.type === 'Regroup'
+              ? b.carrier.pos
+              : s.target?.pos
+      if (!dest || !p.on) continue
+      const q = v.project(dest)
+      if (q.back) continue
+      c.beginPath()
+      c.moveTo(p.x, p.y)
+      c.lineTo(q.x, q.y)
+      c.strokeStyle = '#8ce9ff88'
+      c.lineWidth = 1
+      c.setLineDash([5, 6])
+      c.stroke()
+      c.setLineDash([])
+      if (order.type === 'Move') this.drawRing(q.x, q.y, 10, cyan)
+    }
+  }
+  private label(text: string, x: number, y: number, color: string, size = 13) {
+    const c = this.ctx
+    c.font = '700 ' + size + 'px Rajdhani'
+    c.textAlign = 'center'
+    c.fillStyle = color
+    c.lineWidth = 3
+    c.strokeStyle = '#030c18df'
+    c.strokeText(text, x, y)
+    c.fillText(text, x, y)
+  }
+  private updateUI(b: Battle, w: Wing, chosen?: Ship) {
+    const pilot = b.pilot
+    if (this.lastMode !== (pilot?.name || 'fleet')) {
+      this.lastMode = pilot?.name || 'fleet'
+      el('tactical').hidden = !!pilot
+      el('flight').hidden = !pilot
+      el('modeLabel').innerText = pilot?.name || 'Fleet command'
+    }
+    const stamp = timestamp(b.time)
+    if (el('clockText').textContent !== stamp) el('clockText').textContent = stamp
+    const pct = (b.carrier.hp + b.carrier.shield) / (b.carrier.max + b.carrier.capacity)
+    el('status').querySelector('i')!.style.width = 100 * pct + '%'
+    el('status').querySelector('strong')!.textContent = Math.ceil(pct * 100) + '%'
+    const targets = b.shielded ? b.gens : [b.dread]
+    const key = targets.map((s) => s.name + s.alive).join('')
+    if (this.lastTargets !== key) {
+      this.lastTargets = key
+      el('goal').innerText = b.shielded ? 'Destroy shield generators' : 'Destroy the dreadnought'
+      el('targets').innerHTML = targets
+        .map(
+          (s) =>
+            '<button data-target="' +
+            s.id +
+            '" ' +
+            (s.alive ? '' : 'disabled') +
+            '>' +
+            s.name +
+            ' <span></span><i></i></button>',
+        )
+        .join('')
+    }
+    el('targets')
+      .querySelectorAll('button')
+      .forEach((node, i) => {
+        const pct = targets[i].hp / targets[i].max
+        node.querySelector('span')!.textContent = pct > 0 ? Math.ceil(pct * 100) + '%' : 'DOWN'
+        node.querySelector('i')!.style.width = pct * 100 + '%'
+      })
+    if (!pilot) {
+      el('squadrons')
+        .querySelectorAll('button')
+        .forEach((btn, i) => {
+          const name = groups[i],
+            num = b.members(name).length
+          btn.classList.toggle('active', name === w)
+          btn.disabled = !num
+          btn.querySelector('b')!.textContent = name + ' · ' + num
+          const order = b.orders[name]
+          btn.querySelector('small')!.textContent = num ? order.type : 'Lost'
+        })
+      const fly = el('commands').querySelector<HTMLButtonElement>('[data-action="fly"]')!
+      fly.disabled = !b.ships.some((s) => s.kind === 'fighter' && s.alive)
+      fly.title = 'Pilot ' + (chosen?.alive ? chosen.name : 'next fighter') + ' (F)'
+    } else {
+      const s = pilot
+      bar('pilotHull', s.hp / s.max)
+      bar('pilotShield', s.shield / s.capacity)
+      el('pilotName').textContent =
+        'Shield ' +
+        Math.ceil((s.shield / s.capacity) * 100) +
+        '% · Hull ' +
+        Math.ceil((s.hp / s.max) * 100) +
+        '%'
+      el('velocity').textContent = Math.round(s.vel.length()) + ' m/s  ·  Boost ' + Math.round(s.fuel) + '%'
+      el('weapons').innerText =
+        (b.lock ? 'LOCK · ' + b.lock.name.toUpperCase() : 'SEEKING TARGET') +
+        '\n' +
+        (s.missile > 0 ? 'MISSILE · ' + s.missile.toFixed(1) + 's' : 'MISSILE READY')
+    }
+  }
+  draw(b: Battle, v: View, w: Wing, chosen?: Ship) {
+    const c = this.ctx,
+      W = innerWidth,
+      H = innerHeight,
+      small = W <= 1020 || H <= 560,
+      p = b.pilot
+    c.clearRect(0, 0, W, H)
+    this.updateUI(b, w, chosen)
+    this.anchors = []
+    c.save()
+    c.shadowColor = '#02111e'
+    c.shadowBlur = 3
+    if (!p) this.route(b, v, w)
+    const order = b.orders[w]
+    const marking = 'target' in order ? order.target : undefined
+    const gen = b.gens.find((g) => g.alive) ?? b.dread
+    const objective = this.lastFocus?.alive ? this.lastFocus : gen
+    const targets: { x: number; y: number; w: number }[] = []
+    const labels: { x: number; y: number; text: string; color: string; rank: number }[] = []
+    for (const s of b.ships) {
+      if (!s.alive || p === s) continue
+      const { x, y, on, back } = v.project(s.pos)
+      if (p && s === objective && (!on || y < (small ? 65 : 92) || y > H - 47)) {
+        const a = Math.atan2(y - H / 2, x - W / 2) + (back ? Math.PI : 0)
+        const dx = Math.cos(a),
+          dy = Math.sin(a)
+        const dist = Math.min((W / 2 - 71) / Math.abs(dx), (H / 2 - (small ? 76 : 112)) / Math.abs(dy))
+        const px = W / 2 + dx * dist,
+          py = H / 2 + dy * dist
+        c.save()
+        c.translate(px, py)
+        c.rotate(a)
+        c.fillStyle = gold
+        c.beginPath()
+        c.moveTo(11, 0)
+        c.lineTo(-6, 6)
+        c.lineTo(-6, -6)
+        c.fill()
+        c.restore()
+        this.label(s.name.toUpperCase(), px, py + 21, gold, 12)
+      }
+      if (!on) continue
+      const selected = s.wing === w && (!p || p.target === s),
+        isGen = s.kind === 'generator'
+      const color = isGen ? gold : s.enemy ? danger : selected ? cyan : '#a3daff'
+      const active = p ? b.lock === s : s === chosen || s === marking
+      const d = v.camera.position.distanceTo(s.pos)
+      const radius = clamp(((s.radius * H) / d) * 0.94, small ? 5 : 8, Math.min(68, H * 0.15))
+      if (!p) this.anchors.push({ x, y, ship: s })
+      if (p && !s.enemy && d > 320) continue
+      if (selected || active || isGen) this.drawRing(x, y, radius + (active ? 5 : 3), color, active || isGen)
+      if (!p || s.enemy) {
+        c.beginPath()
+        const r = small ? 3.4 : 4.2,
+          py = y - radius - 6
+        c.moveTo(x - r, py)
+        c.lineTo(x, py + (s.enemy ? r : -r))
+        c.lineTo(x + r, py)
+        c.strokeStyle = color
+        c.lineWidth = 2
+        c.stroke()
+        if (s.hp < s.max || isGen || s.radius > 24) {
+          const len = clamp(radius * 2, small ? 14 : 21, 72)
+          c.fillStyle = '#05121ddd'
+          c.fillRect(x - len / 2 - 1, y + radius + 4, len + 2, 4)
+          c.fillStyle = color
+          c.fillRect(x - len / 2, y + radius + 5, (len * s.hp) / s.max, 2)
+        }
+      }
+      const tag =
+        isGen ||
+        active ||
+        (!p && (s === b.carrier || s === b.dread || (s.kind === 'bomber' && s.index === 0)))
+      if (tag) {
+        let text =
+          s === b.carrier
+            ? 'CARRIER'
+            : isGen
+              ? small
+                ? 'GEN ' + s.name.at(-1)
+                : s.name.toUpperCase()
+              : s.name.toUpperCase()
+        if (s === b.dread && b.shielded) text = 'SHIELDED'
+        if (p) text += ' · ' + Math.round(s.pos.distanceTo(p.pos)) + ' M'
+        const ty = y - radius - (small ? 11 : 16)
+        labels.push({ text, x, y: ty, color, rank: active ? 0 : isGen ? 1 : s.kind === 'bomber' ? 3 : 2 })
+      }
+    }
+    for (const label of labels.sort((a, b) => a.rank - b.rank)) {
+      const { text, x, color, rank } = label,
+        tw = text.length * (small ? 2.95 : 3.65)
+      let y = label.y
+      while (targets.some((t) => Math.abs(t.y - y) < 15 && Math.abs(t.x - x) < tw + t.w + 5)) y -= 15
+      if (y < (small ? 70 : 100) || y > H - 54 || label.y - y > (rank < 2 ? 31 : 10)) continue
+      this.label(text, x, y, color, small ? 11 : 13)
+      targets.push({ x, y, w: tw })
+    }
+    if (!p && !this.touch) {
+      const s = this.pick(this.mouse.x, this.mouse.y)
+      if (s) {
+        const { x, y } = v.project(s.pos)
+        const prompt = s.enemy ? 'Attack' : s.wing ? 'Select' : 'Defend'
+        this.label(
+          prompt + ' · ' + s.name + '  ' + Math.ceil((s.hp / s.max) * 100) + '%',
+          x,
+          y + 36,
+          '#ffffff',
+          15,
+        )
+      }
+    }
+    if (p) {
+      const at = v.project(p.pos.clone().addScaledVector(p.dir, 265))
+      const speed = clamp((p.vel.length() - 85) / 65, 0, 1)
+      if (speed > 0) {
+        c.save()
+        c.shadowBlur = 0
+        c.strokeStyle = 'rgba(177,230,255,' + speed * 0.42 + ')'
+        c.lineWidth = 1.25
+        c.beginPath()
+        for (let i = 0; i < 56; i++) {
+          const a = i * 2.4,
+            r = 0.21 + ((i * 0.1247 + b.time * 0.76) % 1) * 0.5
+          c.moveTo(W * (0.5 + Math.cos(a) * r), H * (0.5 + Math.sin(a) * r))
+          c.lineTo(W * (0.5 + Math.cos(a) * r * 1.13), H * (0.5 + Math.sin(a) * r * 1.13))
+        }
+        c.stroke()
+        c.restore()
+      }
+      const x = at.x,
+        y = at.y
+      if (at.on) {
+        const color = b.lock ? gold : '#d8fcff'
+        this.drawRing(x, y, 15, color)
+        this.drawRing(x, y, 1.5, color)
+        for (const a of [0, Math.PI, -Math.PI / 2]) {
+          c.beginPath()
+          c.moveTo(x + Math.cos(a) * 11, y + Math.sin(a) * 11)
+          c.lineTo(x + Math.cos(a) * 22, y + Math.sin(a) * 22)
+          c.stroke()
+        }
+        if (!this.touch && this.mouse.x > 0) this.drawRing(this.mouse.x, this.mouse.y, 6, '#b5feffb5')
+      }
+      if (b.time - p.last < 0.45) {
+        c.strokeStyle = 'rgba(255,80,55,' + (0.45 - b.time + p.last) + ')'
+        c.lineWidth = 16
+        c.strokeRect(0, 0, W, H)
+      }
+    }
+    c.restore()
+  }
+}
