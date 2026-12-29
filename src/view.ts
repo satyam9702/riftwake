@@ -1,5 +1,6 @@
+import { Effects } from './effects.ts'
 import * as T from 'three'
-import { unwrap, armor as base, simple, jetMaterial, atmosphere } from './materials.ts'
+import { unwrap, damagedHull, armor as base, simple, jetMaterial, atmosphere } from './materials.ts'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
@@ -24,6 +25,7 @@ const length = {
   dread: 12,
   destroyer: 4,
   generator: 1,
+  system: 1,
 }
 const Z = vec(0, 0, 1)
 const turn = new T.Euler(0, 0, 0, 'YXZ')
@@ -99,6 +101,7 @@ const bubble = new T.ShaderMaterial({
 export class View {
   renderer: T.WebGLRenderer
   scene = new T.Scene()
+  private effects = new Effects(this.scene)
   camera = new T.PerspectiveCamera(56, 1, 0.65, 10500)
   composer?: EffectComposer
   high = false
@@ -143,7 +146,7 @@ export class View {
       this.sky,
       this.sun,
       this.sun.target,
-      new T.HemisphereLight(0xc3e5ff, 0x737997, 1.49),
+      new T.HemisphereLight(0xc3e5ff, 0xa6badb, 1.78),
       this.bolts,
       this.shield,
       this.gate,
@@ -298,6 +301,30 @@ export class View {
         turret.scale.setScalar(length[s.kind] * 0.23)
         group.add(turret)
       }
+    } else if (s.kind === 'system') {
+      const active = s.name === 'Conduit'
+      const housing = new T.Mesh(new T.CylinderGeometry(10, 13, 10, 8), metal)
+      const light = new T.Mesh(
+        new T.CylinderGeometry(7, 7, 6, 12),
+        new T.MeshBasicMaterial({ color: active ? 0xffca48 : 0xf63720 }),
+      )
+      light.material.color.multiplyScalar(active ? 4 : 1.6)
+      light.position.y = 6
+      const aura = glow(active ? 0xffad21 : red, active ? 81 : 26)
+      aura.position.y = 10
+      group.add(housing, light, aura)
+      if (s.name === 'Radar') {
+        const dish = new T.Mesh(new T.SphereGeometry(12, 16, 8, 0, Math.PI * 2, 0, 1.3), metal)
+        dish.position.y = 11
+        dish.rotation.x = 0.79
+        group.add(dish)
+      }
+      if (s.name === 'Launchers' || s.name === 'Hangar')
+        for (const sign of [-1, 1]) {
+          const pod = new T.Mesh(new T.BoxGeometry(5, 10, 24), metal)
+          pod.position.set(10 * sign, 4, 0)
+          group.add(pod)
+        }
     } else {
       const ball = new T.Mesh(orb, beacon)
       ball.scale.setScalar(9)
@@ -319,6 +346,9 @@ export class View {
     this.targetShip = undefined
     this.transition = 0
     this.time = 0
+    this.effects.camera = this.camera
+    this.effects.reset()
+    this.ships.forEach((g) => (g.visible = false))
     this.particles.forEach((f) => this.remove(f.mesh))
     this.particles = []
     if (!this.ships.length) this.ships = b.ships.map((s) => this.build(s))
@@ -381,20 +411,22 @@ export class View {
     const s = e.ship,
       r = s.radius,
       c = s.enemy ? red : blue
+    const proximity = 1 / (1 + this.camera.position.distanceTo(e.at) / 145)
+    if (e.type === 'missile') this.shake = Math.max(this.shake, (s === b.pilot ? 0.56 : 1.2) * proximity)
     if (e.type === 'impact') {
       this.spawn(glow(c, 1), e.at, Math.min(24, r * 1.4), 0.27, 'sparks')
       if (s.shield > 0 || (s === b.dread && b.shielded)) {
-        const m = new T.Mesh(orb, mat(c))
-        m.material.wireframe = true
-        this.spawn(m, s.pos, r * 1.13, 0.18, 'shield', s.vel.clone())
+        this.effects.impact(s, e.at)
       }
       if (s === b.pilot) this.shake = 0.32
     }
     if (e.type === 'burst') {
       if (s.wing) this.bounds.copy(e.at)
-      this.shake = s.radius > 20 ? 2.45 : 0.3
+      this.shake = Math.max(this.shake, Math.min(6, r * 0.11) * proximity)
+      this.effects.fire(e.at, r * 1.44, this.camera, this.high)
+      if (r > 20) this.effects.breakUp(s, this.ships[s.id], this.camera, this.high)
       this.spawn(new T.Mesh(ring, mat(0xff9b45)), e.at, r * 4, 0.98, 'shock')
-      this.spawn(glow(0xff8420, 1), e.at, r * 7, 1.45, 'fire')
+      this.spawn(glow(0xff8420, 1), e.at, r * 4, 1.16, 'fire')
       if (r > 24) {
         for (const side of [-1, 1]) {
           const point = e.at.clone().add(vec(0, 0, r * side * 0.78))
@@ -517,22 +549,38 @@ export class View {
     this.time += simDt
     this.cameraStep(b, dt, intro, outro)
     for (const s of b.ships) {
-      const g = this.ships[s.id]
+      const g = this.ships[s.id] ?? (this.ships[s.id] = this.build(s))
       g.visible = s.alive
-      if (!s.alive) continue
+      if (s.kind === 'system' || s.kind === 'generator') {
+        g.visible = s.alive && b.dread.alive
+        if (!g.visible) continue
+        g.position.copy(s.pos)
+        if (s.kind === 'generator') g.rotation.set(0.36, this.time, 0.78)
+        if (s === b.conduit) g.scale.setScalar(1 + 0.13 * Math.sin(this.time * 13))
+        if (s === b.radar) g.rotation.y = this.time * 1.3
+        continue
+      }
+      if (!s.alive) {
+        this.effects.hull(s, g, this.time, false)
+        continue
+      }
       g.position.copy(s.pos).addScaledVector(s.vel, -interpolation)
       g.rotation.set(s.pitch, s.yaw, s.roll, 'YXZ')
-      if (s.kind === 'generator') g.rotation.set(0.36, this.time, 0.78)
-      if (s.kind !== 'generator') {
+      const engineOut = s === b.dread && !b.engines.alive
+      this.effects.hull(s, g, this.time, engineOut)
+      {
         const lod =
           s.pos.distanceTo(this.camera.position) >
           length[s.kind] * (this.high ? 195 : s.radius > 45 ? 125 : 100)
         const model = g.children[0] as T.Mesh
-        model.geometry = this.hulls.get(s.kind + (lod ? 'Lod' : ''))!.geometry
+        model.geometry = damagedHull(this.hulls.get(s.kind + (lod ? 'Lod' : ''))!.geometry, s.hp / s.max)
         model.material = lod ? simple : base
         for (let i = 0; i < model.children.length; i++) {
           const child = model.children[i]
-          child.visible = !lod || (i < 4 && child.name !== 'jet')
+          child.visible =
+            !engineOut &&
+            !(s.hp < s.max * 0.65 && child.position.x < 0) &&
+            (!lod || (i < 4 && child.name !== 'jet'))
         }
       }
       const turret = g.children[1]
@@ -540,11 +588,10 @@ export class View {
         const d = s.target.pos.clone().sub(s.pos).applyQuaternion(g.quaternion.clone().invert())
         turret.quaternion.setFromUnitVectors(Z, d.normalize().negate())
       }
-      if (s.kind !== 'generator')
-        for (const jet of g.children[0].children) {
-          if (jet.name === 'jet')
-            jet.scale.z = jet.userData.r * (4.2 + s.vel.length() * 0.09 + Math.sin(this.time * 24) * 0.37)
-        }
+      for (const jet of g.children[0].children) {
+        if (jet.name === 'jet')
+          jet.scale.z = jet.userData.r * (4.2 + s.vel.length() * 0.09 + Math.sin(this.time * 24) * 0.37)
+      }
     }
     this.shield.visible = b.shielded
     this.shield.position.copy(b.dread.pos)
@@ -562,6 +609,7 @@ export class View {
     this.bolts.instanceMatrix.needsUpdate = true
     if (this.bolts.instanceColor) this.bolts.instanceColor.needsUpdate = true
     this.fx(simDt)
+    this.effects.tick(simDt)
     if (this.high) this.composer!.render(dt)
     else this.renderer.render(this.scene, this.camera)
   }

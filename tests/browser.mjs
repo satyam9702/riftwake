@@ -65,6 +65,10 @@ async function scenario(mobile) {
     await wait('#paused')
     const time = await p.evaluate(() => window.testSession.time)
     await click('[data-wing=Bravo]')
+    await click('#systems')
+    await ss('systems')
+    await click('.parts button:nth-child(4)')
+    assert.equal(await p.evaluate(() => window.testSession.orders.Bravo.target.name), 'Launchers')
     await click('#targets button:first-child')
     assert.equal(await p.evaluate(() => window.testSession.orders.Bravo.type), 'Attack')
     await click('[data-action=regroup]')
@@ -105,6 +109,18 @@ async function scenario(mobile) {
     }
     await wait('#dock')
     progress('fire, steering, boost and handoff')
+    await p.evaluate(async () => {
+      const { neutral } = await import('/src/battle.ts')
+      const b = window.testSession
+      while (b.time < 60) {
+        b.step(neutral())
+        b.events.length = 0
+      }
+    })
+    await wait('#intercept')
+    await click('#intercept')
+    assert.equal(await p.evaluate(() => window.testSession.orders.Bravo.target?.name), 'Conduit')
+    await ss('conduit')
     await click('#hud [data-action=settings]')
     await click('[data-action=restart]')
     await click('#modal [data-action=launch]')

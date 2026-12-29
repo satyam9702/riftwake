@@ -18,7 +18,7 @@ export class HUD {
   mouse = { x: -1, y: -1 }
   touch = false
   anchors: { x: number; y: number; ship: Ship }[] = []
-  lastFocus?: Ship
+
   private lastTargets = ''
   private lastFlash = 0
   private lastMode = ''
@@ -128,6 +128,21 @@ export class HUD {
     const pct = (b.carrier.hp + b.carrier.shield) / (b.carrier.max + b.carrier.capacity)
     el('status').querySelector('i')!.style.width = 100 * pct + '%'
     el('status').querySelector('strong')!.textContent = Math.ceil(pct * 100) + '%'
+    const warning = el('intercept')
+    warning.hidden = !b.conduit.alive
+    if (!warning.hidden) {
+      warning.dataset.target = String(b.conduit.id)
+      warning.querySelector('strong')!.textContent = b.countdown.toFixed(1) + 's'
+      warning.querySelector('i')!.style.width = (100 * b.conduit.hp) / b.conduit.max + '%'
+      const order = b.orders[w]
+      warning.querySelector('b')!.textContent = pilot
+        ? b.priority === b.conduit
+          ? 'Marked'
+          : 'Mark conduit'
+        : order.type === 'Attack' && order.target === b.conduit
+          ? w + ' attacking'
+          : 'Target conduit'
+    }
     const targets = b.shielded ? b.gens : [b.dread]
     const key = targets.map((s) => s.name + s.alive).join('')
     if (this.lastTargets !== key) {
@@ -201,7 +216,7 @@ export class HUD {
     const order = b.orders[w]
     const marking = 'target' in order ? order.target : undefined
     const gen = b.gens.find((g) => g.alive) ?? b.dread
-    const objective = this.lastFocus?.alive ? this.lastFocus : gen
+    const objective = b.priority?.alive ? b.priority : b.conduit.alive ? b.conduit : gen
     const targets: { x: number; y: number; w: number }[] = []
     const labels: { x: number; y: number; text: string; color: string; rank: number }[] = []
     for (const s of b.ships) {
@@ -227,10 +242,13 @@ export class HUD {
         this.label(s.name.toUpperCase(), px, py + 21, gold, 12)
       }
       if (!on) continue
+      if (s.kind === 'system' && s !== b.conduit && s !== marking && s !== b.priority && s !== b.lock)
+        continue
       const selected = s.wing === w && (!p || p.target === s),
         isGen = s.kind === 'generator'
-      const color = isGen ? gold : s.enemy ? danger : selected ? cyan : '#a3daff'
-      const active = p ? b.lock === s : s === chosen || s === marking
+      const color =
+        s.kind === 'system' ? '#ffe176' : isGen ? gold : s.enemy ? danger : selected ? cyan : '#a3daff'
+      const active = s === b.conduit || (p ? b.lock === s || s === b.priority : s === chosen || s === marking)
       const d = v.camera.position.distanceTo(s.pos)
       const radius = clamp(((s.radius * H) / d) * 0.94, small ? 5 : 8, Math.min(68, H * 0.15))
       if (!p) this.anchors.push({ x, y, ship: s })

@@ -23,6 +23,7 @@ const stats = {
   frigate: [1750, 410, 27, 28, 365, 23, 1.35],
   carrier: [5100, 750, 62, 0, 360, 20, 1.25],
   dread: [7400, 0, 79, 0, 415, 19, 1.1],
+  system: [1, 0, 12, 0, 0, 0, 1],
   generator: [1740, 0, 16, 0, 0, 0, 1],
   destroyer: [1080, 240, 26, 15, 320, 13, 1.6],
   interceptor: [190, 35, 8, 48, 240, 2.6, 0.48],
@@ -99,7 +100,66 @@ export class Ship {
     this.yaw = enemy ? Math.PI : 0
   }
 }
+export const descriptions = {
+  Engines: 'Stop the dreadnought’s patrol',
+  Launchers: 'Silence guided missile volleys',
+  Radar: 'Disrupt enemy targeting',
+  Hangar: 'Stop interceptor reinforcements',
+  Reactor: 'Deal 40% of maximum hull damage',
+  Conduit: 'Interrupt this siege shot',
+}
 export class Battle {
+  systems: Ship[]
+  engines: Ship
+  launchers: Ship
+  radar: Ship
+  hangar: Ship
+  reactor: Ship
+  conduit: Ship
+  priority?: Ship
+  interrupts = 0
+  get countdown() {
+    return this.conduit.alive ? (4800 - (this.tick % 4800)) / 60 : 0
+  }
+  exposed(s: Ship) {
+    return s.alive && !((s === this.dread || s === this.reactor) && this.shielded)
+  }
+  private release(s: Ship) {
+    if (this.priority === s) this.priority = undefined
+    for (const w of groups) {
+      const o = this.orders[w]
+      if ('target' in o && o.target === s) this.command(w, { type: 'Engage' })
+    }
+  }
+  private systemsStep() {
+    // Modules and generator pylons share the dreadnought's lateral motion.
+    const dx = this.engines.alive ? Math.cos(this.time * 0.058) * 5 * STEP : 0
+    for (const part of [this.dread, ...this.gens, ...this.systems]) {
+      part.pos.x += dx
+      part.vel.x = dx / STEP
+    }
+    if (this.tick % 4800 === 3600) {
+      this.conduit.hp = this.conduit.max
+      this.event('alert', this.conduit, this.conduit.pos, 'Siege charging · Target the exposed conduit')
+    }
+    if (this.hangar.alive && this.tick % 6000 === 0 && this.tick <= 24000) {
+      const ship = new Ship(
+        this.ships.length,
+        'interceptor',
+        'Interceptor',
+        this.hangar.pos.clone().add(vec(0, 14, 44)),
+        true,
+      )
+      this.ships.push(ship)
+      this.event('alert', ship, ship.pos, 'Hangar launched an interceptor')
+    }
+    if (this.launchers.alive && this.tick % 1080 === 0) {
+      const t = this.ships
+        .filter((s) => s.alive && s.wing && s.pos.distanceTo(this.dread.pos) < 550)
+        .sort((a, b) => a.pos.distanceTo(this.dread.pos) - b.pos.distanceTo(this.dread.pos))[0]
+      if (t) this.shoot(this.launchers, t, true)
+    }
+  }
   ships: Ship[] = []
   shots: Shot[] = []
   events: GameEvent[] = []
@@ -155,6 +215,20 @@ export class Battle {
         add('interceptor', 'Interceptor', side * (115 + 50 * i), 20 * i - 18, -155 - 35 * i, true)
     }
     for (let i = -1; i <= 1; i++) add('bomber', 'Bomber', i * 85, 45, -335 - 25 * Math.abs(i), true).index = i
+    const part = (name: keyof typeof descriptions, x: number, y: number, z: number, hp: number) => {
+      const m = add('system', name, x, y, z - 535, true)
+      m.hp = m.max = hp
+      return m
+    }
+    this.engines = part('Engines', 0, 9, -113, 540)
+    this.launchers = part('Launchers', 57, 17, -50, 620)
+    this.launchers.power = 39
+    this.radar = part('Radar', 0, 46, -41, 450)
+    this.hangar = part('Hangar', -43, 13, 51, 670)
+    this.reactor = part('Reactor', 0, 24, 20, 1250)
+    this.conduit = part('Conduit', 0, 24, 111, 205)
+    this.conduit.hp = 0
+    this.systems = [this.engines, this.launchers, this.radar, this.hangar, this.reactor, this.conduit]
     this.orders = {
       Alpha: { type: 'Defend', target: this.carrier },
       Bravo: { type: 'Engage' },
@@ -162,18 +236,34 @@ export class Battle {
     }
   }
   command(w: Wing, order: Order) {
-    if ('target' in order && (!order.target.alive || (order.type === 'Attack') !== order.target.enemy)) return
+    if (
+      'target' in order &&
+      ((order.target === this.reactor && this.shielded) ||
+        !order.target.alive ||
+        (order.type === 'Attack') !== order.target.enemy)
+    )
+      return
     this.orders[w] = order
     for (const s of this.members(w)) s.think = 0
   }
   fly(s?: Ship) {
     if (s && (!s.alive || s.kind !== 'fighter')) return
     if (this.pilot) this.pilot.think = 0
+    this.priority = undefined
     this.pilot = s
     this.lock = undefined
     this.throttle = 44
     if (s) {
-      const target = s.target?.alive ? s.target : this.shielded ? this.closestGen(s) : this.dread
+      const order = this.orders[s.wing!]
+      const target =
+        order.type === 'Attack' && this.exposed(order.target)
+          ? order.target
+          : s.target?.alive
+            ? s.target
+            : this.shielded
+              ? this.closestGen(s)
+              : this.dread
+      if (target.kind === 'system') this.priority = target
       const aim = target.pos.clone().sub(s.pos).normalize()
       s.yaw = Math.atan2(-aim.x, -aim.z)
       s.pitch = Math.asin(aim.y)
@@ -187,7 +277,7 @@ export class Battle {
   }
   private hit(s: Ship, damage: number, p: V) {
     this.event('impact', s, p)
-    if (s === this.dread && this.shielded) return
+    if (!this.exposed(s)) return
     if (s.enemy) this.damage += Math.min(s.hp + s.shield, damage)
     s.last = this.time
     const soak = Math.min(s.shield, damage)
@@ -195,7 +285,16 @@ export class Battle {
     s.hp = Math.max(0, s.hp - damage + soak)
     if (!s.alive) {
       this.event('burst', s)
-      if (s.enemy) this.kills++
+      if (s.kind === 'system') {
+        if (s === this.conduit) this.interrupts++
+        this.event(
+          'breach',
+          s,
+          s.pos,
+          s === this.conduit ? 'Siege interrupted · Carrier safe' : s.name + ' destroyed',
+        )
+        if (s === this.reactor) this.hit(this.dread, this.dread.max * 0.4, s.pos)
+      } else if (s.enemy) this.kills++
       if (
         s.kind === 'bomber' &&
         !this.ships.some((t) => t.alive && t.kind === 'bomber') &&
@@ -213,10 +312,7 @@ export class Battle {
           s.pos,
           this.shielded ? 'Generator down · One remaining' : 'Shields down · Attack the dreadnought',
         )
-      for (const w of groups) {
-        const o = this.orders[w]
-        if ('target' in o && o.target === s) this.command(w, { type: 'Engage' })
-      }
+      this.release(s)
     }
   }
   private choose(s: Ship) {
@@ -227,7 +323,8 @@ export class Battle {
     let best: Ship | undefined,
       score = Infinity
     for (const t of this.ships) {
-      if (!t.alive || s.enemy === t.enemy || (t === this.dread && this.shielded)) continue
+      if (t.kind === 'system' || !t.alive || s.enemy === t.enemy || (t === this.dread && this.shielded))
+        continue
       let d = s.pos.distanceTo(t.pos)
       if (order?.type === 'Move' && t.pos.distanceTo(order.point) > 230) continue
       if (order?.type === 'Regroup' && t.pos.distanceTo(this.carrier.pos) > 320) continue
@@ -257,6 +354,10 @@ export class Battle {
       const lead = s.pos.distanceTo(target.pos) / speed
       dir = target.pos.clone().addScaledVector(target.vel, lead).sub(s.pos).normalize()
     }
+    if (s.enemy && !this.radar.alive && !missile) {
+      const phase = this.tick * 1.77 + s.id
+      dir.add(vec(Math.sin(phase) * 0.135, Math.cos(phase) * 0.135, 0)).normalize()
+    }
     const p = s.pos.clone().addScaledVector(dir, s.radius * 0.82)
     if (player) p.addScaledVector(vec(Math.cos(s.yaw), 0, -Math.sin(s.yaw)), this.tick % 2 ? 2.2 : -2.2)
     this.shots.push({
@@ -275,7 +376,7 @@ export class Battle {
       d = delta.length()
     const desired = delta.normalize().multiplyScalar(Math.min(speed, d * 1.3))
     for (const other of this.ships) {
-      if (!other.alive || other === s) continue
+      if (other.kind === 'system' || !other.alive || other === s) continue
       const min = s.radius + other.radius + 17
       if (s.pos.distanceToSquared(other.pos) < min * min) {
         const diff = s.pos.clone().sub(other.pos)
@@ -294,7 +395,7 @@ export class Battle {
     }
   }
   private ai(s: Ship) {
-    if (s.kind === 'generator') return
+    if (s.kind === 'generator' || s.kind === 'system') return
     if ((s.think -= STEP) <= 0 || (s.target && !s.target.alive)) {
       s.target = this.choose(s)
       s.think = 0.37 + 0.031 * (s.id % 7)
@@ -331,7 +432,7 @@ export class Battle {
     }
     if (t && s.shot <= 0 && s.pos.distanceTo(t.pos) <= s.range + t.radius) {
       this.shoot(s, t, s.kind === 'bomber')
-      s.shot = s.period
+      s.shot = s.period * (s.enemy && !this.radar.alive ? 1.35 : 1)
     }
   }
   private manual(s: Ship, c: Control) {
@@ -347,10 +448,12 @@ export class Battle {
     let score = 0.953
     this.lock = undefined
     for (const other of this.ships) {
-      if (!other.enemy || !other.alive || (other === this.dread && this.shielded)) continue
+      if (!other.enemy || !this.exposed(other)) continue
       const d = other.pos.clone().sub(s.pos)
       if (d.length() > 560) continue
-      const a = d.normalize().dot(dir)
+      const dot = d.normalize().dot(dir)
+      if (dot < 0.953) continue
+      const a = dot + (this.priority === other ? 0.1 : other === this.conduit ? 0.009 : 0)
       if (a > score) {
         score = a
         this.lock = other
@@ -377,6 +480,9 @@ export class Battle {
       for (const s of this.ships) {
         if (
           (b.siege && s !== this.carrier) ||
+          (s.kind === 'system' && t !== s && b.from !== this.pilot) ||
+          (s === this.dread && t?.kind === 'system') ||
+          (s.kind === 'system' && t && t !== s) ||
           s.enemy === b.from.enemy ||
           !s.alive ||
           s.pos.distanceToSquared(b.p) > (s.radius + 1.8) ** 2
@@ -396,6 +502,7 @@ export class Battle {
     if (this.result) return
     this.tick++
     this.time = this.tick * STEP
+    this.systemsStep()
     for (const s of this.ships) {
       if (!s.alive) continue
       s.shot -= STEP
@@ -424,14 +531,15 @@ export class Battle {
         }
       }
     }
-    // The siege cannon gives defensive fleets a deadline, even after killing the bombers.
-    if (this.tick % 4800 === 4200)
-      this.event('alert', this.dread, this.dread.pos, 'Siege cannon charging · Carrier targeted')
-    if (this.tick % 4800 === 0) {
+    this.advanceShots()
+    if (this.dread.alive && this.conduit.alive && this.tick % 4800 === 0) {
+      this.conduit.hp = 0
+      this.release(this.conduit)
+      this.event('alert', this.dread, this.dread.pos, 'Siege cannon fired')
       this.event('missile', this.dread)
       this.shots.push({
         from: this.dread,
-        p: this.dread.pos.clone().add(vec(0, 100, 0)),
+        p: this.conduit.pos.clone(),
         target: this.carrier,
         v: vec(0, 0, 162),
         dmg: 940,
@@ -440,7 +548,6 @@ export class Battle {
         siege: true,
       })
     }
-    this.advanceShots()
     if (!this.carrier.alive || !this.ships.some((s) => s.alive && s.wing)) this.result = 'Defeat'
     else if (!this.dread.alive) this.result = 'Victory'
   }

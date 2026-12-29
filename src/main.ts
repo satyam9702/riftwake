@@ -1,4 +1,4 @@
-import { Battle, Ship, STEP, groups, neutral, clamp, type Wing } from './battle.ts'
+import { descriptions, Battle, Ship, STEP, groups, neutral, clamp, type Wing } from './battle.ts'
 import { HUD, el, icon, timestamp } from './hud.ts'
 import { AudioBus } from './audio.ts'
 import type { View } from './view.ts'
@@ -130,8 +130,12 @@ function focus(s: Ship) {
 }
 function order(target: Ship) {
   if (!target.alive || !playing()) return
+  if (target === b.reactor && b.shielded) {
+    hud.notify('Destroy both shield generators first')
+    return
+  }
   if (b.pilot) {
-    hud.lastFocus = target
+    b.priority = target
     hud.notify('Guidance · ' + target.name)
     return
   }
@@ -179,7 +183,7 @@ async function start() {
     outro = 0
     intro = 5.4
     state = 'intro'
-    hud.lastFocus = undefined
+    b.priority = undefined
     hud.notify('')
     el('hud').hidden = true
     film.hidden = false
@@ -232,7 +236,43 @@ function show(kind: string) {
   el('close').hidden = kind === 'report'
   const inGame = state !== 'menu'
   let html = ''
-  if (kind === 'settings') {
+  if (kind === 'systems') {
+    const all = [...b.gens, ...b.systems]
+    html =
+      '<small>Dreadnought · ' +
+      (b.pilot ? 'Mark for flight' : wing + ' attack order') +
+      '</small><h2 id="modalName">Target systems</h2><div class="parts">' +
+      all
+        .map((part) => {
+          const status =
+            part === b.conduit && !part.alive
+              ? 'Standby'
+              : !part.alive
+                ? 'Down'
+                : !b.exposed(part)
+                  ? 'Shielded'
+                  : Math.ceil((100 * part.hp) / part.max) + '%'
+          const detail =
+            part.kind === 'generator'
+              ? 'Break the hull shield'
+              : descriptions[part.name as keyof typeof descriptions]
+          return (
+            '<button data-target="' +
+            part.id +
+            '" ' +
+            (!b.exposed(part) ? 'disabled' : '') +
+            '><b>' +
+            part.name +
+            '</b><span>' +
+            status +
+            '</span><em>' +
+            detail +
+            '</em></button>'
+          )
+        })
+        .join('') +
+      '</div>'
+  } else if (kind === 'settings') {
     html =
       '<small>Riftwake</small><h2 id="modalName">' +
       (inGame ? 'Mission paused' : 'Settings') +
@@ -283,7 +323,7 @@ function show(kind: string) {
         ]
     html =
       '<div class="guide-head"><small>Field manual</small><h2 id="modalName">Controls</h2></div>' +
-      '<p>Stop the bombers, then send all three groups forward. Destroy both generators to breach the dreadnought. Its siege cannon fires at your carrier every 80 seconds.</p>' +
+      '<p>Stop the bombers, then send all three groups forward. Destroy both generators to breach the dreadnought. Use Systems to target weak points. Every 80 seconds the siege cannon fires. Tap Target conduit during the 20-second charge to send your group or mark it for flight.</p>' +
       '<div class="guide"><section><small>Fleet command</small>' +
       ['Select group', 'Move / attack', 'Orbit / zoom', 'Tactical pause', 'Pilot fighter']
         .map((k, i) => row(k, nav[i]))
@@ -312,6 +352,7 @@ function show(kind: string) {
       '</p>' +
       row('Mission time', timestamp(b.time)) +
       row('Enemy ships destroyed', String(b.kills - b.gens.filter((s) => !s.alive).length)) +
+      row('Siege shots stopped', String(b.interrupts)) +
       row('Allied ships lost', String(loss)) +
       row('Damage dealt', Math.floor(b.damage).toLocaleString()) +
       row('Fastest victory', st.best ? timestamp(st.best) : '—') +
@@ -374,7 +415,8 @@ function action(a: string) {
   else if (a === 'close' && dialog !== 'report') closeDialog()
   else if (['help', 'settings', 'restart', 'quit'].includes(a)) show(a)
   else if (playing()) {
-    if (a === 'pause') pause(!paused)
+    if (a === 'systems') show('systems')
+    else if (a === 'pause') pause(!paused)
     else if (a === 'fleet') setMode()
     else if (!b.pilot) {
       if (a === 'fly') {
@@ -423,6 +465,7 @@ document.addEventListener('click', (e) => {
     select(group)
     hud.notify(group + ' selected · Choose a target or destination', 1.65)
   }
+  if (node.dataset.target && dialog === 'systems') closeDialog()
   if (node.dataset.target) order(b.ships[Number(node.dataset.target)])
 })
 modal.addEventListener('click', (e) => {

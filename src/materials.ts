@@ -42,6 +42,31 @@ function plating() {
     c.fillStyle = rnd() < 0.5 ? '#00000019' : '#ffffff23'
     c.fillRect(512 * rnd(), 512 * rnd(), 1, rnd() ** 5 * 13 + 1)
   }
+  for (let i = 0; i < 460; i++) {
+    const x = rnd() * 512,
+      y = rnd() * 512
+    c.strokeStyle = i % 2 ? '#17232d60' : '#ffffffb0'
+    c.lineWidth = 0.4 + rnd()
+    c.beginPath()
+    c.moveTo(x, y)
+    c.lineTo(x + rnd() * 14 - 7, y + rnd() * 29)
+    c.stroke()
+  }
+  c.font = 'bold 13px monospace'
+  for (let i = 0; i < 7; i++) {
+    const x = 64 * (i % 4) * 2 + 6,
+      y = 61 * i + 36
+    c.fillStyle = '#263a50'
+    c.fillText('R-' + (14 + i), x, y)
+    for (let j = 0; j < 5; j++) {
+      c.fillStyle = '#1e303c'
+      c.fillRect(x + 9 * j, y + 5, 8, 7)
+      c.fillStyle = j === 2 ? '#ffcd85' : '#dbffff'
+      c.fillRect(x + 9 * j + 2, y + 6, 4, 3)
+    }
+    c.fillStyle = '#be4c16'
+    for (let k = 0; k < 4; k++) c.fillRect(x + 3 + k * 7, y + 17, 4, 5)
+  }
   const texture = new T.CanvasTexture(img)
   texture.colorSpace = T.SRGBColorSpace
   texture.wrapS = texture.wrapT = T.RepeatWrapping
@@ -121,3 +146,47 @@ export const atmosphere = new T.ShaderMaterial({
       #include <colorspace_fragment>
     }`,
 })
+
+// Damage exposes the dark frame beneath sections of the layered armor.
+// Cache two damage states per mesh, shared by all ships of that class.
+const scarred = new Map<T.BufferGeometry, T.BufferGeometry[]>()
+export function damagedHull(source: T.BufferGeometry, health: number) {
+  const level = health < 0.32 ? 2 : health < 0.65 ? 1 : 0
+  if (!level) return source
+  const variants = scarred.get(source) ?? []
+  if (variants[level]) return variants[level]
+  const geo = source.clone(),
+    p = geo.attributes.position,
+    c = geo.attributes.color
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i),
+      z = p.getZ(i)
+    if (x < -0.8 || (level === 2 && x > 0.8)) {
+      const scorch = Math.sin(z * 4 + x * 2) * 0.22 + 0.7 * (z > 1 ? 1 : 0.13)
+      const shade = Math.max(0.05, 1 - scorch)
+      c.setXYZ(i, c.getX(i) * shade, c.getY(i) * shade, c.getZ(i) * shade)
+    }
+  }
+  const indices = [],
+    idx = geo.index!
+  for (let i = 0; i < idx.count; i += 3) {
+    const a = idx.getX(i),
+      b = idx.getX(i + 1),
+      d = idx.getX(i + 2)
+    const x = (p.getX(a) + p.getX(b) + p.getX(d)) / 3,
+      z = (p.getZ(a) + p.getZ(b) + p.getZ(d)) / 3
+    if (
+      (x < -1.6 || (level === 2 && x > 1.6)) &&
+      z > 1 &&
+      z < 6 &&
+      p.getY(a) > 0.22 &&
+      Math.sin(x * 8 + z * 3) > 0.16
+    )
+      continue
+    indices.push(a, b, d)
+  }
+  geo.setIndex(indices)
+  variants[level] = geo
+  scarred.set(source, variants)
+  return geo
+}
