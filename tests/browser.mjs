@@ -137,6 +137,11 @@ async function scenario(mobile) {
       }
     })
     await wait('#intercept')
+    const alert = await p.locator('#intercept').boundingBox()
+    const all = await p.locator('#allWings').boundingBox()
+    assert.ok(
+      alert.x >= all.x + all.width || all.y >= alert.y + alert.height || alert.y >= all.y + all.height,
+    )
     await click('#intercept')
     assert.equal(await p.evaluate(() => window.testSession.orders.Bravo.target?.name), 'Conduit')
     await ss('conduit')

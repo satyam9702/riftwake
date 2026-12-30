@@ -2314,3 +2314,11 @@ kbd {
   letter-spacing: 0.08em;
   margin: 9px 0;
 }
+@media (min-width: 1021px) and (min-height: 561px) {
+  #allWings {
+    min-width: 154px;
+  }
+  #intercept:not([hidden]) ~ #tactical #allWings {
+    top: 292px;
+  }
+}
