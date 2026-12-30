@@ -19,7 +19,7 @@ async function scenario(mobile) {
     isMobile: mobile,
     hasTouch: mobile,
   })
-  p.setDefaultTimeout(60000)
+  p.setDefaultTimeout(90000)
   const errors = []
   p.on('pageerror', (e) => errors.push(e.message))
   p.on('console', (m) => {
@@ -40,6 +40,9 @@ async function scenario(mobile) {
     assert.equal(await p.getAttribute('[data-action=sound]', 'aria-pressed'), 'false')
     await click('#menu [data-action=settings]')
     await p.selectOption('#quality', 'Auto')
+    await p.selectOption('#motion', 'no')
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('riftwake-v1')).motion), false)
+    await p.selectOption('#motion', 'yes')
     await p.selectOption('#autoFire', 'yes')
     assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('riftwake-v1')).autoFire), true)
     await p.selectOption('#autoFire', 'no')

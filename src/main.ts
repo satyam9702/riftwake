@@ -24,6 +24,8 @@ const saved = {
   volume: 56,
   mute: false,
   quality: 'Auto',
+  motion: !matchMedia('(prefers-reduced-motion: reduce)').matches,
+  paint: '#ff642c',
   sensitivity: 1,
   autoFire: false,
   outcome: undefined as Outcome | undefined,
@@ -97,7 +99,7 @@ for (let i = 0; i < 48; i++) {
 
 let v: View,
   b = new Battle(),
-  state: 'menu' | 'intro' | 'battle' | 'outro' | 'report' = 'menu'
+  state: 'hangar' | 'menu' | 'intro' | 'battle' | 'outro' | 'report' = 'menu'
 let paused = false,
   wing: Wing = 'Alpha',
   chosen: Ship | undefined,
@@ -138,7 +140,8 @@ function quality() {
   const debug = gl.getExtension('WEBGL_debug_renderer_info')
   const soft = debug && /swiftshader|llvmpipe|software/i.test(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL))
   const high = saved.quality === 'Cinematic' || (saved.quality === 'Auto' && !touch && !soft)
-  v.quality(high)
+  v.motion = saved.motion
+  v.quality(high, high || (!soft && saved.quality === 'Auto'))
   slow = elapsed = frames = 0
   if (soft && saved.quality === 'Auto') {
     v.ratio = Math.min(0.79, 850 / innerWidth)
@@ -226,6 +229,65 @@ function ready() {
     5,
   )
 }
+async function loadFleet() {
+  if (!v) {
+    const { View } = await import('./view.ts')
+    const scene = new View(el<HTMLCanvasElement>('space'))
+    await scene.load()
+    v = scene
+    v.paintFleet(saved.paint)
+    quality()
+  }
+}
+function choosePaint(color: string) {
+  saved.paint = color
+  v.paintFleet(color)
+  for (const button of document.querySelectorAll<HTMLButtonElement>('#paints button')) {
+    const active = button.dataset.paint === color
+    button.setAttribute('aria-pressed', String(active))
+    if (active) el('paintLabel').textContent = 'Fleet paint  /  ' + button.getAttribute('aria-label')
+  }
+}
+function inspect(pilot: boolean) {
+  v.hangar!.focus(pilot)
+  $('#hangar h2').textContent = pilot ? 'Flight suit' : 'Kestrel'
+  $('[data-action=inspect]').textContent = pilot ? 'Inspect ship' : 'Inspect pilot'
+}
+async function hangar() {
+  if (loading || state !== 'menu') return
+  loading = true
+  const link = el<HTMLButtonElement>('hangarLink')
+  link.disabled = true
+  link.querySelector('span')!.textContent = 'Loading…'
+  el('error').textContent = ''
+  try {
+    await loadFleet()
+    const deck = await v.loadHangar()
+    closeDialog()
+    choosePaint(saved.paint)
+    inspect(false)
+    clear()
+    state = 'hangar'
+    menu.hidden = true
+    game.hidden = false
+    film.hidden = el('hud').hidden = true
+    document.body.classList.add('playing')
+    el('hangar').hidden = false
+    hud.resize()
+    v.resize()
+    hud.ctx.clearRect(0, 0, innerWidth, innerHeight)
+    last = performance.now()
+    deck.draw(v.renderer, 0)
+  } catch (error) {
+    console.error(error)
+    back()
+    el('error').textContent = 'The hangar could not load. Check WebGL 2 and your connection.'
+  } finally {
+    link.disabled = false
+    link.querySelector('span')!.textContent = 'Hangar'
+    loading = false
+  }
+}
 async function start() {
   if (loading) return
   loading = true
@@ -235,13 +297,8 @@ async function start() {
   launch.querySelector('span')!.textContent = 'Deploying…'
   closeDialog()
   try {
-    if (!v) {
-      const { View } = await import('./view.ts')
-      const scene = new View(el<HTMLCanvasElement>('space'))
-      await scene.load()
-      v = scene
-      quality()
-    }
+    await loadFleet()
+    el('hangar').hidden = true
     b = new Battle(story)
     select('Alpha')
     v.reset(b)
@@ -287,6 +344,7 @@ function back() {
   chooseStory(story)
   clear()
   closeDialog()
+  el('hangar').hidden = true
   game.hidden = true
   menu.hidden = false
   document.body.classList.remove('playing')
@@ -374,6 +432,9 @@ function show(kind: string) {
         .map((q) => '<option ' + (saved.quality === q ? 'selected' : '') + '>' + q + '</option>')
         .join('') +
       '</select></label>' +
+      '<label class="row">Motion blur<select id="motion"><option value="no">Off</option><option value="yes" ' +
+      (saved.motion ? 'selected' : '') +
+      '>When supported</option></select></label>' +
       (inGame
         ? actions(button('close', 'Resume', true), button('help', 'Controls')) +
           actions(button('restart', 'Restart'), button('quit', 'End mission'))
@@ -489,6 +550,11 @@ function show(kind: string) {
       el('fireLabel').textContent = saved.autoFire ? 'Auto' : 'Fire'
       store()
     }
+    el<HTMLSelectElement>('motion').onchange = (e) => {
+      saved.motion = (e.target as HTMLSelectElement).value === 'yes'
+      if (v) v.motion = saved.motion
+      store()
+    }
     el<HTMLSelectElement>('quality').onchange = (e) => {
       saved.quality = (e.target as HTMLSelectElement).value
       quality()
@@ -523,6 +589,14 @@ function finish() {
   store()
 }
 function action(a: string) {
+  if (a === 'hangar') {
+    void hangar()
+    return
+  }
+  if (state === 'hangar' && a === 'inspect') {
+    inspect(!v.hangar!.inspecting)
+    return
+  }
   if (a === 'report' && state === 'outro') {
     endTransmission()
     return
@@ -615,6 +689,10 @@ document.addEventListener('click', (e) => {
   sound()
   audio.effect('click')
   if (node.dataset.action) action(node.dataset.action)
+  if (state === 'hangar' && node.dataset.paint) {
+    choosePaint(node.dataset.paint)
+    store()
+  }
   if (node.dataset.wing && playing()) {
     const group = node.dataset.wing as Wing
     chooseWing(group)
@@ -627,6 +705,10 @@ modal.addEventListener('click', (e) => {
 })
 window.addEventListener('keydown', (e) => {
   const k = e.code
+  if (state === 'hangar' && k === 'Escape') {
+    back()
+    return
+  }
   if (!modal.hidden) {
     if (k === 'Escape' && dialog !== 'report' && dialog !== 'choice') closeDialog()
     return
@@ -684,6 +766,11 @@ game.addEventListener('contextmenu', (e) => e.preventDefault())
 overlay.addEventListener(
   'wheel',
   (e) => {
+    if (state === 'hangar') {
+      e.preventDefault()
+      v.hangar!.dolly(e.deltaY)
+      return
+    }
     if (!playing() || b.pilot) return
     e.preventDefault()
     const dest = v.ground(e.clientX, e.clientY)
@@ -723,6 +810,11 @@ function weaponPress(key: string) {
   }
 }
 overlay.addEventListener('pointerdown', (e) => {
+  if (state === 'hangar') {
+    overlay.setPointerCapture(e.pointerId)
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, dragged: true })
+    return
+  }
   if (!playing()) return
   overlay.setPointerCapture(e.pointerId)
   if (b.pilot && e.pointerType === 'mouse') return
@@ -730,6 +822,19 @@ overlay.addEventListener('pointerdown', (e) => {
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, dragged: pointers.size > 0 })
 })
 overlay.addEventListener('pointermove', (e) => {
+  if (state === 'hangar') {
+    const prev = pointers.get(e.pointerId)
+    if (!prev) return
+    const second = [...pointers.values()].find((p) => p !== prev)
+    if (second) {
+      const a = Math.hypot(second.x - prev.x, second.y - prev.y)
+      const d = Math.hypot(second.x - e.clientX, second.y - e.clientY)
+      v.hangar!.dolly((a - d) * 3)
+    } else v.hangar!.orbit(e.clientX - prev.x, e.clientY - prev.y)
+    prev.x = e.clientX
+    prev.y = e.clientY
+    return
+  }
   if (!playing()) return
   const { clientX: x, clientY: y } = e
   if (e.pointerType === 'mouse' && !b.tracking) hud.mouse = { x, y }
@@ -894,6 +999,10 @@ function frame(now: number) {
   if (story && state === 'intro') audio.syncOpening(17 - intro, rotated() || document.hidden)
   if (!v || state === 'menu' || state === 'report' || !modal.hidden || rotated()) {
     if (v && rotated() && state !== 'menu') audio.update(false, false, 0)
+    return
+  }
+  if (state === 'hangar') {
+    v.hangar!.draw(v.renderer, dt)
     return
   }
   const sim = paused ? 0 : dt

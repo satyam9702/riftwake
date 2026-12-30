@@ -1690,3 +1690,137 @@ kbd {
     margin: 3px 0 6px;
   }
 }
+
+#hangarLink {
+  width: auto;
+  font-size: 14px;
+  height: 45px;
+  padding: 0 14px;
+}
+#hangarLink svg {
+  width: 28px;
+  fill: currentColor;
+  stroke: none;
+}
+#hangar {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, #020915ba, transparent 25%, transparent 68%, #020b16ed);
+  --margin: max(4vw, env(safe-area-inset-left));
+}
+#hangar button {
+  pointer-events: auto;
+}
+#game:has(#hangar:not([hidden])) #overlay {
+  cursor: grab;
+}
+#game:has(#hangar:not([hidden])) #overlay:active {
+  cursor: grabbing;
+}
+#hangar header,
+.rack {
+  position: absolute;
+  left: var(--margin);
+  right: var(--margin);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#hangar header {
+  top: 5vh;
+  align-items: flex-start;
+}
+#hangar h2 {
+  font-size: clamp(34px, 7.6vh, 77px);
+  text-shadow: 0 3px 18px #03111c;
+  margin: 0.12em 0;
+}
+#hangar small {
+  color: var(--mint);
+  text-shadow: 1px 1px 5px #02070c;
+  font-size: clamp(12px, 1.1vw, 17px);
+}
+.rack {
+  bottom: max(4vh, env(safe-area-inset-bottom));
+  align-items: end;
+}
+#paints {
+  display: flex;
+  gap: 9px;
+  margin-top: 8px;
+}
+#paints button {
+  display: block;
+  background: var(--swatch);
+  border: 4px solid #071524;
+  box-shadow: 0 0 0 1px #96bace88;
+  min-height: 0;
+  height: 39px;
+  width: 39px;
+  padding: 0;
+}
+#paints button[aria-pressed='true'] {
+  box-shadow:
+    0 0 0 2px #eafbff,
+    0 0 20px #5feeff60;
+}
+.deckHelp {
+  display: grid;
+  gap: 4px;
+  font: 600 15px Rajdhani;
+  text-align: center;
+  letter-spacing: 0.07em;
+  text-shadow: 0 1px 5px black;
+  color: #d9efff;
+}
+#hangar .primary {
+  min-width: 150px;
+}
+@media (max-width: 1020px), (max-height: 580px) {
+  #hangarLink {
+    height: 34px;
+    min-height: 32px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+  #hangar .actions {
+    gap: 6px;
+  }
+  #hangar button:not([data-paint]) {
+    padding: 7px 14px;
+    min-height: 38px;
+    font-size: 13px;
+  }
+  #hangar .primary {
+    min-width: 102px;
+  }
+  #paints {
+    gap: 8px;
+  }
+  #paints button {
+    height: 32px;
+    width: 32px;
+  }
+  .deckHelp {
+    font-size: 12px;
+  }
+}
+@media (max-width: 760px) {
+  #hangarLink span,
+  .deckHelp {
+    display: none;
+  }
+}
+@media (max-width: 590px) {
+  #hangarLink {
+    padding: 0 3px;
+  }
+  #hangar .actions button {
+    letter-spacing: 0.02em;
+  }
+  #paints button {
+    width: 27px;
+    height: 28px;
+  }
+}

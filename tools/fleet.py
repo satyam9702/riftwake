@@ -207,7 +207,24 @@ def hull(name, low=False):
                     random.uniform(0.05, 0.32),
                     random.choice([secondary, metal]),
                 )
+        # Recessed heat exchangers, ablative engine collars and light rails.
+        for side in (-1, 1):
+            x = 1.92 * side
+            for i in range(8):
+                theta = i * pi / 4
+                cone(x + .976*cos(theta), -.03 + .976*sin(theta), 6.3, .09, .075, 1.66, secondary, 6)
+            box(side*2.83*w, 2.46, 5, .28, .046, 2.84, accent, .01)
+            box(side*2.83*w, 2.49, 6.06, .19, .04, .32, light, 0)
+            box(side*1.94*w, 1.18, .2, .69, .06, 2.5, black)
+            for j in range(9):
+                box(side*1.94*w, 1.23, -.75 + .238*j, .65, .09, .12, secondary, .028)
+            box(side*8.36*w, .58, end-.85, .25, .06, .48, light)
+            for k in range(4):
+                box(side*(3.02+k*.29)*w, .459, 4.58, .15, .032, .8, black, .01)
         box(0, 1.56, 4.46, 0.75, 0.22, 4, metal)
+        for i in range(8):
+            box(0, 1.775, 2.92+i*.39, .67, .058, .135, secondary, .02)
+        box(0,1.77,6.21,.48,.059,.12,light)
     else:
         wide = name in ("dread", "carrier")
         f = 1.32 if wide else 1
@@ -292,6 +309,19 @@ def hull(name, low=False):
         box(0, 1.17, 3.05, 1.13, 1.02, 5, secondary)
         box(0, 2.14, 3.49, 2.27, 0.68, 2.6, main)
         box(0, 2.54, 2.17, 1.93, 0.13, 0.17, light)
+        for a in (-1, 1):
+            # Secondary hull plumbing, lit observation decks and escape pods.
+            box(a*1.12, 2.28, 3.54, .06, .29, 2.15, black)
+            for i in range(9):
+                box(a*1.156, 2.33, 2.61+.22*i, .024, .13, .14, light, .005)
+            for lane in range(2):
+                cone(a*(2.45+.18*lane)*f, .98, .32, .081, .084, 4.78, metal, 7)
+            for i in range(8):
+                z = 1.36+.51*i
+                box(a*3.02*f, .91, z, .54, .17, .38, secondary)
+                box(a*3.02*f, 1.08, z, .32, .024, .11, light if i%3 else accent, .006)
+            for i in range(6):
+                box(a*1.94*f,1.17,-2.36+i*.23,.46,.135,.115,metal,.02)
         for a in (-0.4, 0.3, 0.7):
             box(a, 2.7, 3.62, 0.08, 1.76 + a, 0.14, metal)
     if low:

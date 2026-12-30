@@ -1,12 +1,12 @@
 import { Orbit } from './orbit.ts'
 import { Effects } from './effects.ts'
 import * as T from 'three'
-import { unwrap, damagedHull, armor as base, simple, jetMaterial, atmosphere } from './materials.ts'
+import { unwrap, paint, damagedHull, armor as base, simple, jetMaterial, atmosphere } from './materials.ts'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
+import { Film } from './finish.ts'
 import { Battle, Ship, vec, clamp, type GameEvent } from './battle.ts'
 
 type Particle = {
@@ -82,7 +82,7 @@ function makeBolts() {
   m.frustumCulled = false
   return m
 }
-const engineGeometry = new T.CylinderGeometry(0.02, 0.68, 1, 10, 1, true)
+const engineGeometry = new T.CylinderGeometry(0.02, 0.68, 1, 12, 13, true)
   .rotateX(Math.PI / 2)
   .translate(0, 0, 0.5)
 const engines = [jetMaterial(false), jetMaterial(true)]
@@ -105,6 +105,11 @@ export class View {
   private effects = new Effects(this.scene)
   camera = new T.PerspectiveCamera(56, 1, 0.65, 10500)
   composer?: EffectComposer
+  private film = new Film()
+  private bloom?: UnrealBloomPass
+  motion = true
+  private post = false
+  private hdr = false
   high = false
   ratio = 1
   sun = new T.DirectionalLight(0xffe6ce, 3.6)
@@ -127,8 +132,8 @@ export class View {
   private transition = 0
   private start = vec()
   private rot = new T.Quaternion()
-  private skyBase = new T.MeshBasicMaterial({ side: T.BackSide, depthWrite: false, fog: false })
-  private sky = new T.Mesh<T.SphereGeometry, T.Material>(new T.SphereGeometry(8500, 64, 44), this.skyBase)
+
+  private sky = new T.Mesh<T.SphereGeometry, T.Material>(new T.SphereGeometry(8500, 64, 44), atmosphere)
   private env?: T.Texture
   private bounds = vec()
   private time = 0
@@ -139,6 +144,7 @@ export class View {
       powerPreference: 'high-performance',
       alpha: false,
     })
+    this.hdr = this.renderer.extensions.has('EXT_color_buffer_float')
     this.renderer.toneMapping = T.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 1.14
     this.renderer.shadowMap.type = T.PCFSoftShadowMap
@@ -194,18 +200,18 @@ export class View {
       new T.TextureLoader().loadAsync('/clouds.png'),
     ])
     texture.colorSpace = T.SRGBColorSpace
-    this.skyBase.map = texture
-    this.skyBase.needsUpdate = true
+
     atmosphere.uniforms.map.value = texture
     texture.wrapS = T.RepeatWrapping
     const image = document.createElement('canvas')
-    image.width = 256
-    image.height = 128
-    image.getContext('2d')!.drawImage(texture.image, 0, 0, 256, 128)
+    image.width = 512
+    image.height = 256
+    image.getContext('2d')!.drawImage(texture.image, 0, 0, 512, 256)
     this.env = new T.CanvasTexture(image)
     this.env.mapping = T.EquirectangularReflectionMapping
     this.env.colorSpace = T.SRGBColorSpace
-    this.scene.environmentIntensity = 1.3
+    this.scene.environmentIntensity = 1.65
+    this.scene.environment = this.env
     file.scene.traverse((o) => {
       if (o instanceof T.Mesh) {
         unwrap(o.geometry)
@@ -216,39 +222,55 @@ export class View {
       }
     })
     clouds.wrapS = T.RepeatWrapping
-    this.orbit = new Orbit(earth, clouds, this.hulls.get('dreadLod')!, glow)
+    this.orbit = new Orbit(earth, clouds, this.hulls.get('dreadLod')!, this.hulls.get('dread')!, glow)
     this.scene.add(this.orbit)
   }
   private asteroids() {
     const seed = T.MathUtils.seededRandom
     seed(7848)
+    // Four draw calls cover the near belt and two much denser distant bands.
     for (let k = 0; k < 4; k++) {
-      const geo = new T.IcosahedronGeometry(1, k === 0 ? 2 : 1)
+      const capacity = [180, 740, 9540, 9540][k]
+      const geo = new T.IcosahedronGeometry(1, k === 0 ? 2 : k === 1 ? 1 : 0)
       const a = geo.attributes.position
       for (let i = 0; i < a.count; i++) {
         const p = vec().fromBufferAttribute(a, i)
         p.multiplyScalar(
-          0.83 + 0.24 * Math.sin(5 * p.x + k) * Math.cos(6 * p.z - 4 * p.y) + 0.08 * Math.cos(p.y * 15 + k),
+          0.88 +
+            0.23 * Math.sin(5 * p.x + k) * Math.cos(6 * p.z - 4 * p.y) +
+            0.08 * Math.cos(p.y * 15 + k) +
+            0.052 * Math.sin(19 * p.z - 7 * p.x) * Math.cos(p.y * 13),
         )
         a.setXYZ(i, p.x, p.y, p.z)
       }
       geo.computeVertexNormals()
       const inst = new T.InstancedMesh(
         geo,
-        new T.MeshLambertMaterial({ color: 0x485366, flatShading: true }),
-        380,
+        new T.MeshLambertMaterial({ color: 0x969eb2, flatShading: true }),
+        capacity,
       )
-      for (let i = 0; i < 380; i++) {
+      for (let i = 0; i < capacity; i++) {
         const x = (seed() > 0.5 ? 1 : -1) * (480 + seed() * 2300),
           y = seed() * 1200 - 1020,
           z = seed() * 3800 - 2000
         dummy.position.set(x, Math.abs(x) < 1200 ? y - 790 : y, z)
         dummy.rotation.set(seed() * 6, seed() * 6, seed() * 6)
-        const r = 2 + Math.pow(seed(), 5) * 63
+        if (k >= 2) {
+          const angle = seed() * Math.PI * 2
+          const distance = 2350 + seed() * 1850
+          dummy.position.set(
+            Math.cos(angle) * distance,
+            Math.cos(angle) * distance * 0.21 - 505 + (seed() + seed() - 1) * (k === 2 ? 140 : 740),
+            Math.sin(angle) * distance,
+          )
+        }
+        const r = k >= 2 ? 2 + seed() ** 6 * 18 : 3 + Math.pow(seed(), 5) * 63
+        inst.setColorAt(i, new T.Color(k < 2 ? 0x777d8a : 0x647389).multiplyScalar(0.34 + 0.8 * seed()))
         dummy.scale.set(r, r * (0.42 + seed()), r * (0.7 + seed()))
         dummy.updateMatrix()
         inst.setMatrixAt(i, dummy.matrix)
       }
+      inst.userData.capacity = capacity
       inst.computeBoundingSphere()
       this.rocks.add(inst)
     }
@@ -354,6 +376,7 @@ export class View {
     this.targetShip = undefined
     this.transition = 0
     this.time = 0
+    this.film.reset()
     this.effects.camera = this.camera
     this.effects.reset()
     this.ships.forEach((g) => (g.visible = false))
@@ -366,18 +389,44 @@ export class View {
     if (!this.pool.has(key)) this.pool.set(key, this.build(s))
     return this.pool.get(key)!
   }
-  quality(high: boolean) {
+  hangar?: import('./hangar.ts').Hangar
+  async loadHangar() {
+    if (this.hangar) return this.hangar
+    const { Hangar } = await import('./hangar.ts')
+    const deck = new Hangar(this.hulls.get('fighter')!, this.env, glow)
+    await deck.load(this.high, this.hdr)
+    this.hangar = deck
+    return deck
+  }
+  paintFleet(hex: string) {
+    this.hangar?.paint(hex)
+    for (const name of ['fighter', 'frigate', 'carrier']) {
+      for (const suffix of ['', 'Lod']) {
+        const mesh = this.hulls.get(name + suffix)
+        if (mesh) paint(mesh.geometry, new T.Color(hex))
+      }
+    }
+  }
+  quality(high: boolean, post = high) {
     this.high = high
-    this.sky.material = high ? atmosphere : this.skyBase
+    this.hangar?.quality(high)
+    this.post = post && this.hdr
+    atmosphere.uniforms.rich.value = high
+    this.film.reset()
     this.renderer.shadowMap.enabled = high
-    this.scene.environment = high ? (this.env ?? null) : null
-    if (high && !this.composer) {
+    this.scene.environment = this.env ?? null
+    if (this.post && !this.composer) {
       this.composer = new EffectComposer(this.renderer)
       this.composer.addPass(new RenderPass(this.scene, this.camera))
-      this.composer.addPass(new UnrealBloomPass(new T.Vector2(512, 320), 0.48, 0.42, 1.18))
-      this.composer.addPass(new OutputPass())
+      this.composer.readBuffer.depthTexture = new T.DepthTexture(1, 1)
+      this.bloom = new UnrealBloomPass(new T.Vector2(512, 320), 0.46, 0.42, 1.09)
+      this.composer.addPass(this.bloom)
+      this.composer.addPass(this.film)
     }
-    this.rocks.children.forEach((o) => ((o as T.InstancedMesh).count = high ? 320 : 52))
+    if (this.bloom) this.bloom.enabled = high
+    this.rocks.children.forEach(
+      (o, i) => ((o as T.InstancedMesh).count = high ? o.userData.capacity : [48, 148, 720, 720][i]),
+    )
     this.ratio = high ? Math.min(devicePixelRatio, 1.5) : Math.min(devicePixelRatio, 1.02)
     this.resize()
   }
@@ -572,10 +621,18 @@ export class View {
       .setFromEuler(turn.set(-0.12, 0.22, 0))
       .multiply(new T.Quaternion().setFromAxisAngle(vec(0, 1, 0), -1.18))
     const intensity = b.fall ? 0.21 : p || intro > 0 || outro > 0 ? 0.87 : 0.41
-    this.skyBase.color.setScalar(intensity)
+    for (const jet of engines) jet.uniforms.time.value = this.time
     atmosphere.uniforms.time.value = this.time
     atmosphere.uniforms.intensity.value = intensity
     const at = p?.pos || look
+    if (this.high) {
+      const shadowCam = this.sun.shadow.camera,
+        span = p ? 122 : clamp(this.distance * 0.69, 245, 920)
+      if (span !== shadowCam.top) {
+        Object.assign(shadowCam, { top: span, bottom: -span, left: -span, right: span, far: 1900 })
+        shadowCam.updateProjectionMatrix()
+      }
+    }
     this.sun.target.position.copy(at)
     this.sun.position.copy(at).add(vec(-385, 525, -245))
   }
@@ -669,7 +726,15 @@ export class View {
     if (this.bolts.instanceColor) this.bolts.instanceColor.needsUpdate = true
     this.fx(simDt)
     this.effects.tick(simDt)
-    if (this.high) this.composer!.render(dt)
-    else this.renderer.render(this.scene, this.camera)
+    if (this.post && this.composer) {
+      this.film.prepare(
+        this.camera,
+        this.composer.readBuffer.depthTexture!,
+        simDt,
+        b.pilot?.vel.length(),
+        this.motion && !intro && !outro && !this.transition,
+      )
+      this.composer.render(dt)
+    } else this.renderer.render(this.scene, this.camera)
   }
 }

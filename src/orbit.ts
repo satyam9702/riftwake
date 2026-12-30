@@ -19,6 +19,7 @@ export class Orbit extends T.Group {
     earth: T.Texture,
     clouds: T.Texture,
     hull: T.Mesh,
+    flagship: T.Mesh,
     flare: (color: number, size: number) => T.Sprite,
   ) {
     super()
@@ -50,7 +51,31 @@ export class Orbit extends T.Group {
     )
     this.planet.position.set(820, -1660, 4470)
     this.planet.rotation.set(-0.35, 3.94, 0.33)
-    this.add(this.planet, this.fleet)
+    // The rear side of the shell is depth-tested against Earth. Only the
+    // path through air beyond the solid horizon contributes to the halo.
+    const air = new T.Mesh(
+      new T.SphereGeometry(2530, 96, 64),
+      new T.ShaderMaterial({
+        side: T.BackSide,
+        depthWrite: false,
+        transparent: true,
+        blending: T.AdditiveBlending,
+        vertexShader: `varying float light;
+          void main(){
+            vec3 n=normalize(position);
+            vec4 p=modelMatrix*vec4(position,1.);
+            float front=abs(dot(n,normalize(cameraPosition-p.xyz)));
+            float density=smoothstep(.015,.23,front);
+            float sun=smoothstep(-.35,.75,dot(n,normalize(vec3(-.86,.75,-.14))));
+            light=density*density*(.2+.76*sun);
+            gl_Position=projectionMatrix*viewMatrix*p;
+          }`,
+        fragmentShader: `varying float light;
+          void main(){gl_FragColor=vec4(.095,.47,1.,light);}`,
+      }),
+    )
+    air.position.copy(this.planet.position)
+    this.add(this.planet, air, this.fleet)
     const moon = new T.Mesh(
       new T.IcosahedronGeometry(440, 3),
       new T.MeshStandardMaterial({ color: 0x858393, roughness: 1, flatShading: true }),
@@ -59,7 +84,7 @@ export class Orbit extends T.Group {
     this.add(moon)
     const random = T.MathUtils.seededRandom
     random(270)
-    const ship = new T.InstancedMesh(hull.geometry, hull.material, 155),
+    const ship = new T.InstancedMesh(hull.geometry, hull.material, 154),
       obj = new T.Object3D()
     for (let i = 0; i < 155; i++) {
       const scale = i === 0 ? 52 : 1.1 + random() ** 4 * 9
@@ -71,7 +96,12 @@ export class Orbit extends T.Group {
       obj.scale.setScalar(scale)
       obj.rotation.set(-0.16 + random() * 0.25, i === 0 ? -1 : random() * 2.8 - 1.4, random() * 0.44 - 0.22)
       obj.updateMatrix()
-      ship.setMatrixAt(i, obj.matrix)
+      if (i === 0) {
+        const lead = flagship.clone()
+        lead.applyMatrix4(obj.matrix)
+        lead.castShadow = false
+        this.fleet.add(lead)
+      } else ship.setMatrixAt(i - 1, obj.matrix)
       if (i < 36) {
         const fire = flare(0xff612a, 1)
         fire.position.copy(obj.position).add(vec(0, 0, -7 * scale))

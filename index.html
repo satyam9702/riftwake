@@ -72,6 +72,9 @@
       <header class="mast">
         <div class="brand"><img src="/crest.svg" alt="" />RIFTWAKE</div>
         <div class="actions">
+          <button data-action="hangar" id="hangarLink" title="Hangar" aria-label="Hangar">
+            <svg><use href="#fighter" /></svg><span>Hangar</span>
+          </button>
           <button data-action="sound" class="square" title="Toggle audio" aria-label="Toggle audio">
             <svg><use href="#sound" /></svg></button
           ><button data-action="settings" class="square" aria-label="Settings" title="Settings">
@@ -124,6 +127,35 @@
     </main>
     <main id="game" hidden>
       <canvas id="space"></canvas><canvas id="overlay"></canvas>
+      <div id="hangar" hidden>
+        <header>
+          <div>
+            <small>Earth &nbsp; / &nbsp; Launch deck 07</small>
+            <h2>Kestrel</h2>
+          </div>
+          <button data-action="menu">
+            <svg><use href="#x" /></svg>Back
+          </button>
+        </header>
+        <section class="rack">
+          <div>
+            <small id="paintLabel">Fleet paint</small>
+            <div id="paints" role="group" aria-label="Fleet paint">
+              <button data-paint="#ff642c" aria-label="Ember" style="--swatch: #ff642c"></button>
+              <button data-paint="#10c8f3" aria-label="Ion" style="--swatch: #10c8f3"></button>
+              <button data-paint="#f4ca3e" aria-label="Solar" style="--swatch: #f4ca3e"></button>
+              <button data-paint="#9c67ff" aria-label="Violet" style="--swatch: #9c67ff"></button>
+            </div>
+          </div>
+          <div class="deckHelp"><span>Drag to orbit</span><span>Scroll or pinch to zoom</span></div>
+          <div class="actions">
+            <button data-action="inspect">Inspect pilot</button>
+            <button data-action="launch" class="primary">
+              Launch <svg><use href="#go" /></svg>
+            </button>
+          </div>
+        </section>
+      </div>
       <div id="cinematic" hidden>
         <div>
           <small>Vesper Reach &nbsp; / &nbsp; Sector 07</small>
