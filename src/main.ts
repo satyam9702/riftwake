@@ -1,3 +1,5 @@
+import { chaiBrief, chaiHelp } from './chai.ts'
+import { album, dispatch } from './stickers.ts'
 import { chart } from './chart.ts'
 import {
   transmission,
@@ -36,6 +38,7 @@ const $ = (s: string) => document.querySelector<HTMLButtonElement>(s)!
 type Stats = { best: number; wins: number; battles: number; damage: number; lost: number }
 const saved = {
   progress: freshProgress(),
+  stickers: 0,
   difficulty: 'Standard' as Difficulty,
   kit: 'Vanguard' as Kit,
   inverted: false,
@@ -55,6 +58,7 @@ const saved = {
 try {
   Object.assign(saved, JSON.parse(localStorage.getItem('riftwake-v1') || '{}'))
 } catch {}
+saved.stickers = Number(saved.stickers) & 15
 saved.progress = restoreProgress(saved.progress, saved.outcome)
 if (!Object.hasOwn(kits, saved.kit) || (!saved.progress.medals && saved.kit === 'Echo'))
   saved.kit = 'Vanguard'
@@ -65,29 +69,40 @@ function store() {
     localStorage.setItem('riftwake-v1', JSON.stringify(saved))
   } catch {}
 }
-let story = true,
+let meme = false,
+  story = true,
   chapter: Chapter = saved.progress.next,
   preview: Chapter = chapter
-function chooseStory(useStory: boolean) {
+function chooseStory(useStory: boolean, useMeme = false) {
   story = useStory
+  meme = useMeme
+  menu.classList.toggle('meme', meme)
+  el('album').hidden = !meme
+  el('album').textContent = 'Stickers ' + bitCount(saved.stickers) + '/4'
   for (const button of document.querySelectorAll('#missions button'))
     button.setAttribute(
       'aria-pressed',
-      String(button.getAttribute('data-action') === (story ? 'story' : 'battle')),
+      String(button.getAttribute('data-action') === (story ? 'story' : meme ? 'meme' : 'battle')),
     )
   const mission = chapters[chapter - 1]
-  el('chapter').textContent = story ? 'Chapter ' + num(chapter) + ' / 04' : 'Skirmish'
-  el('duration').textContent = story ? mission.duration : '5–8 min'
+  el('chapter').textContent = story ? 'Chapter ' + num(chapter) + ' / 04' : meme ? 'PM parody' : 'Skirmish'
+  el('duration').textContent = story ? mission.duration : meme ? '1–2 min' : '5–8 min'
   const [first, last] = mission.name.split(' ')
   $('#brief h1').innerHTML = story
     ? first + ' <strong>' + last + '</strong>'
-    : 'Operation<br><strong>Breakwater</strong>'
+    : meme
+      ? 'Chai <strong>Crisis</strong>'
+      : 'Operation<br><strong>Breakwater</strong>'
   $('#brief p').textContent = story
     ? mission.brief
-    : 'Break the enemy blockade and destroy the dreadnought. Keep your carrier alive.'
+    : meme
+      ? chaiBrief
+      : 'Break the enemy blockade and destroy the dreadnought. Keep your carrier alive.'
   $('.place div').innerHTML = story
     ? '<small>' + mission.year + '</small>' + mission.zone
-    : '<small>Sector 07</small>Vesper Reach'
+    : meme
+      ? '<small>Moon canteen</small>Chai One'
+      : '<small>Sector 07</small>Vesper Reach'
   el('chartLink').hidden = !story
   const support =
     story && chapter > 1
@@ -102,9 +117,12 @@ function chooseStory(useStory: boolean) {
       : chapter === 1
         ? 'Start chapter'
         : 'Continue'
-    : 'Launch mission'
+    : meme
+      ? 'Play parody'
+      : 'Launch mission'
 }
-chooseStory(true)
+const memeLink = location.hash === '#meme-ops'
+chooseStory(!memeLink, memeLink)
 function sound() {
   audio.volume(saved.mute ? 0 : saved.volume / 100)
   const btn = $('[data-action=sound]')
@@ -209,7 +227,13 @@ function pause(value: boolean) {
 }
 function setMode(p?: Ship) {
   if ((b.fall?.phase === 'rally' || b.arc?.flying) && !p) {
-    hud.notify(b.arc ? 'Finish the relay run to unlock Fleet' : 'Reach Ark Royal to unlock Fleet')
+    hud.notify(
+      b.chai
+        ? 'Finish the chai delivery to return to Fleet'
+        : b.arc
+          ? 'Finish the relay run to unlock Fleet'
+          : 'Reach Ark Royal to unlock Fleet',
+    )
     return
   }
   clear()
@@ -355,6 +379,7 @@ async function start() {
     el('hangar').hidden = true
     b = new Battle({
       chapter: story ? chapter : 0,
+      meme,
       kit: saved.kit,
       difficulty: saved.difficulty,
       progress: { ...saved.progress },
@@ -373,11 +398,17 @@ async function start() {
     hud.notify('')
     el('hud').hidden = true
     film.hidden = false
-    film.classList.toggle('story', story)
+    film.classList.toggle('story', story || meme)
     film.querySelector('small')!.textContent = story
       ? chapters[chapter - 1].zone + '  /  ' + chapters[chapter - 1].year
-      : 'Vesper Reach  /  Sector 07'
-    film.querySelector('h2')!.textContent = story ? chapters[chapter - 1].name : 'Operation Breakwater'
+      : meme
+        ? 'Meme Ops  /  PM parody'
+        : 'Vesper Reach  /  Sector 07'
+    film.querySelector('h2')!.textContent = story
+      ? chapters[chapter - 1].name
+      : meme
+        ? 'Chai Crisis'
+        : 'Operation Breakwater'
     film.querySelector('button')!.hidden = false
     el('jumpFlash').hidden = true
     film.style.setProperty('--fade', '0')
@@ -401,7 +432,7 @@ async function start() {
       'Could not load the fleet. Check your connection and enable WebGL 2, then retry.'
   } finally {
     launch.disabled = false
-    chooseStory(story)
+    chooseStory(story, meme)
     loading = false
   }
 }
@@ -409,7 +440,7 @@ function back() {
   if (state === 'report' && story && b.result === 'Victory') chapter = saved.progress.next
   state = 'menu'
   audio.stopOpening()
-  chooseStory(story)
+  chooseStory(story, meme)
   clear()
   closeDialog()
   el('hangar').hidden = true
@@ -439,6 +470,14 @@ function show(kind: string) {
   let html = ''
   if (kind === 'chart') {
     html = chart(saved.progress, preview, saved.difficulty, saved.kit)
+  } else if (kind === 'album') {
+    html = album(saved.stickers)
+  } else if ((kind === 'choice' || kind === 'report') && b.chai) {
+    if (kind === 'choice') {
+      saved.stickers |= b.chai.stickers
+      store()
+    }
+    html = dispatch(b.chai, kind === 'report', saved.stickers)
   } else if (kind === 'choice' && b.arc) {
     const c = b.arc.choice
     html =
@@ -585,19 +624,21 @@ function show(kind: string) {
         ]
     html =
       '<div class="guide-head"><small>Field manual</small><h2 id="modalName">Controls</h2></div>' +
-      (story && chapter !== 1
-        ? '<p>' +
-          chapters[chapter - 1].brief +
-          ' ' +
-          (chapter === 2
-            ? 'Tap each relay or press T. Break tracking to fly manually. Boost on the straights.'
-            : chapter === 3
-              ? 'Tap a ward to assign an escort. Patch repairs and overcharges both ships once.'
-              : 'Target the conduit during a siege charge. Save a fighter for the uplinks.') +
-          '</p>'
-        : story
-          ? '<p>Tap Ark Royal or press T to fly home with the codes. After rendezvous, track each jammer and fire, or return to Fleet and order your squadrons to attack. If you attempt a rescue, use EMP (X) once to disable enemy weapons for nine seconds.</p>'
-          : '<p>Stop the bombers, then send all three groups forward. Destroy both generators to breach the dreadnought. Use Systems to target weak points. Every 80 seconds the siege cannon fires. Tap Target conduit during the 20-second charge to send your group or track it in flight.</p>') +
+      (meme
+        ? '<p>' + chaiHelp + '</p>'
+        : story && chapter !== 1
+          ? '<p>' +
+            chapters[chapter - 1].brief +
+            ' ' +
+            (chapter === 2
+              ? 'Tap each relay or press T. Break tracking to fly manually. Boost on the straights.'
+              : chapter === 3
+                ? 'Tap a ward to assign an escort. Patch repairs and overcharges both ships once.'
+                : 'Target the conduit during a siege charge. Save a fighter for the uplinks.') +
+            '</p>'
+          : story
+            ? '<p>Tap Ark Royal or press T to fly home with the codes. After rendezvous, track each jammer and fire, or return to Fleet and order your squadrons to attack. If you attempt a rescue, use EMP (X) once to disable enemy weapons for nine seconds.</p>'
+            : '<p>Stop the bombers, then send all three groups forward. Destroy both generators to breach the dreadnought. Use Systems to target weak points. Every 80 seconds the siege cannon fires. Tap Target conduit during the 20-second charge to send your group or track it in flight.</p>') +
       '<div class="guide"><section><small>Fleet command</small>' +
       ['Select group', 'Move / attack', 'Orbit / zoom', 'Tactical pause', 'Pilot fighter']
         .map((k, i) => row(k, nav[i]))
@@ -715,21 +756,23 @@ function show(kind: string) {
   if (kind === 'chart') {
     if (!story) {
       modal.querySelector('.chart')!.classList.add('skirmish')
-      modal.querySelector('.chart .primary')!.textContent = 'Launch Breakwater'
-      modal.querySelector('.briefing p')!.textContent = 'Destroy the dreadnought. Keep Ark Royal safe.'
-      modal.querySelector('.mapart strong')!.textContent = 'Vesper Reach'
-      modal.querySelector('.mapart small')!.textContent = 'Breakwater'
+      modal.querySelector('.chart .primary')!.textContent = meme ? 'Play Chai Crisis' : 'Launch Breakwater'
+      modal.querySelector('.briefing p')!.textContent = meme
+        ? chaiBrief
+        : 'Destroy the dreadnought. Keep Ark Royal safe.'
+      modal.querySelector('.mapart strong')!.textContent = meme ? 'Moon canteen' : 'Vesper Reach'
+      modal.querySelector('.mapart small')!.textContent = meme ? 'Meme Ops' : 'Breakwater'
     }
     el<HTMLSelectElement>('level').onchange = (e) => {
       saved.difficulty = (e.target as HTMLSelectElement).value as Difficulty
       store()
-      chooseStory(story)
+      chooseStory(story, meme)
     }
     el<HTMLSelectElement>('kit').onchange = (e) => {
       saved.kit = (e.target as HTMLSelectElement).value as Kit
       el('kitInfo').textContent = kits[saved.kit]
       store()
-      chooseStory(story)
+      chooseStory(story, meme)
     }
   }
   if (kind === 'settings') {
@@ -774,6 +817,12 @@ function finish() {
   el('hud').hidden = true
   hud.ctx.clearRect(0, 0, innerWidth, innerHeight)
   clear()
+  if (b.chai) {
+    saved.stickers |= b.chai.stickers
+    store()
+    audio.effect(b.result === 'Victory' ? 'shaadi' : 'oops')
+    return
+  }
   if (b.arc) {
     if (b.result === 'Victory') {
       const p = saved.progress
@@ -820,7 +869,7 @@ function action(a: string) {
   }
   if (a === 'deploy' && dialog === 'chart') {
     chapter = preview
-    chooseStory(story)
+    chooseStory(story, meme)
     void start()
     return
   }
@@ -842,8 +891,12 @@ function action(a: string) {
     endTransmission()
     return
   }
-  if ((a === 'story' || a === 'battle') && state === 'menu' && !loading) {
-    chooseStory(a === 'story')
+  if (a === 'album' && state === 'menu' && meme && !loading) {
+    show('album')
+    return
+  }
+  if ((a === 'story' || a === 'battle' || a === 'meme') && state === 'menu' && !loading) {
+    chooseStory(a === 'story', a === 'meme')
     return
   }
   if (dialog === 'choice') {
@@ -1341,7 +1394,7 @@ function frame(now: number) {
     if (b.choosing) {
       acc = 0
       show('choice')
-      audio.effect('alert')
+      audio.effect(b.chai ? 'shaadi' : 'alert')
     } else if (b.result) finish()
     else if (!chosen?.alive) select(b.members(wing).length ? wing : groups.find((g) => b.members(g).length)!)
   } else if (state === 'outro') {
@@ -1378,7 +1431,7 @@ function frame(now: number) {
   v.draw(b, dt, sim, intro, outro, state === 'battle' ? STEP - acc : 0)
   if (state === 'battle') hud.draw(b, v, wing, chosen)
   audio.update(
-    !paused && modal.hidden && !(story && state === 'intro'),
+    !paused && modal.hidden && !((story || meme) && state === 'intro'),
     !b.shielded || !!b.pilot,
     b.pilot?.vel.length() || 0,
   )

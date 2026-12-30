@@ -377,22 +377,23 @@ export class View {
   center(b: Battle) {
     const ch = b.arc?.setup.chapter
     this.followMission = !!b.arc
-    this.yaw = ch === 3 ? 0.16 : ch === 4 ? 0.46 : 1.01
+    this.yaw = b.chai ? 0 : ch === 3 ? 0.16 : ch === 4 ? 0.46 : 1.01
     this.tilt = ch === 4 ? 0.72 : 0.98
-    this.distance = ch === 3 ? 740 : ch === 4 ? 810 : ch === 2 ? 620 : 1040
+    this.distance = b.chai ? 835 : ch === 3 ? 740 : ch === 4 ? 810 : ch === 2 ? 620 : 1040
     this.point.set(0, 0, 62)
     this.follow(b)
   }
   private follow(b: Battle) {
     if (!this.followMission || !b.arc) return
     const arc = b.arc
-    if (arc.phase === 'escort') this.point.set(0, 0, arc.convoy[0].pos.z - 85)
+    if (b.chai) this.point.set(0, 0, 218)
+    else if (arc.phase === 'escort') this.point.set(0, 0, arc.convoy[0].pos.z - 85)
     else if (arc.setup.chapter === 4)
       this.point.set(b.dread.pos.x * 0.5, 0, -195 - 240 * T.MathUtils.smoothstep(b.time, 0, 24))
     else if (arc.phase === 'pursuit') this.point.set(0, 30, -470)
   }
   reset(b: Battle) {
-    const chapter = b.arc?.setup.chapter
+    const chapter = b.chai ? 2 : b.arc?.setup.chapter
     this.gate.position.set(0, 0, chapter === 3 ? -560 : chapter === 4 ? -870 : 806)
     this.gate.visible = chapter !== 2
     this.center(b)
@@ -608,7 +609,13 @@ export class View {
         pos.set(-102 + t * 38, 35 + t * 4, 694 - t * 16)
         look.set(-40, 35, 210)
       } else {
-        const focus = chapter === 2 ? b.arc.anchors[0] : chapter === 3 ? b.arc.convoy[0] : b.dread
+        const focus = b.chai
+          ? b.chai.convoy[0]
+          : chapter === 2
+            ? b.arc.anchors[0]
+            : chapter === 3
+              ? b.arc.convoy[0]
+              : b.dread
         pos.copy(focus.pos).add(vec(210 - (t - 4) * 39, 58, chapter === 3 ? 155 : 276))
         look.copy(focus.pos)
       }
@@ -688,7 +695,7 @@ export class View {
     this.time += simDt
     this.cameraStep(b, dt, intro, outro)
     this.orbit.update(b, this.time, outro)
-    this.sector.update(b.arc?.setup.chapter ?? 0, this.time)
+    this.sector.update(b.chai ? 2 : (b.arc?.setup.chapter ?? 0), this.time)
     const jump = b.fall && b.result === 'Victory' ? Math.max(0, outro - 1.2) ** 3 : 0
     this.gate.scale.setScalar(1 + Math.min(1, jump) * 0.65)
     for (const s of b.ships) {

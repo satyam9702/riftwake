@@ -1,7 +1,17 @@
 import type { Battle, Kind, Ship } from './battle.ts'
 import { recap, type Ending, type Route, type Setup } from './story.ts'
-type Spawn = (kind: Kind, name: string, x: number, y: number, z: number, enemy?: boolean) => Ship
-type Phase = 'race' | 'choice' | 'pursuit' | 'escort' | 'siege' | 'upload' | 'destroy'
+export type Spawn = (kind: Kind, name: string, x: number, y: number, z: number, enemy?: boolean) => Ship
+type Phase =
+  | 'race'
+  | 'choice'
+  | 'pursuit'
+  | 'escort'
+  | 'siege'
+  | 'upload'
+  | 'destroy'
+  | 'magnet'
+  | 'delivery'
+  | 'spam'
 export class Arc {
   b: Battle
   setup: Setup
@@ -23,7 +33,7 @@ export class Arc {
   ending?: Ending
   medal = false
   raceTime = 0
-  private spawn: Spawn
+  protected spawn: Spawn
   constructor(b: Battle, setup: Setup, spawn: Spawn) {
     this.b = b
     this.setup = setup
@@ -36,6 +46,10 @@ export class Arc {
       for (const ship of b.ships) if (ship.enemy) ship.hp = 0
       for (const group of ['Alpha', 'Bravo', 'Frigates'] as const)
         b.command(group, { type: 'Defend', target: b.carrier })
+    }
+    if (setup.meme) {
+      this.phase = 'magnet'
+      return
     }
     if (progress.outcome === 'rescued') {
       const ally = spawn('frigate', 'Valkyrie', 165, 5, 300)
@@ -96,7 +110,7 @@ export class Arc {
       this.say('Venn', 'Bring down the two pylons. At 00:25 the Warden exposes its siege conduit.', 7)
     }
   }
-  private beacon(name: string, x: number, y: number, z: number) {
+  protected beacon(name: string, x: number, y: number, z: number) {
     const s = this.spawn('generator', name, x, y, z)
     s.beacon = true
     s.radius = 1
@@ -199,7 +213,7 @@ export class Arc {
       ? 'Earth, 2187. A young Mara Venn hears your new coordinates and turns the convoy away. The invasion never arrives. In 2201 your radio goes quiet, then a child asks, “Are you coming home?”'
       : 'The Warden goes dark. The stars stay where they are. Fourteen years from home, 87,000 people wake to a permanent sunrise. Venn takes down the evacuation clock.'
   }
-  private say(who: string, line: string, t = 5) {
+  protected say(who: string, line: string, t = 5) {
     this.speaker = who
     this.radio = line
     this.until = this.b.time + t
@@ -294,7 +308,7 @@ export class Arc {
       ][n - 1],
     )
   }
-  private finish(reason = '') {
+  protected finish(reason = '') {
     this.reason = reason
     this.b.result = reason ? 'Defeat' : 'Victory'
   }

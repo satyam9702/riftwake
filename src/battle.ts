@@ -1,3 +1,4 @@
+import { ChaiOps } from './chai.ts'
 import { Arc } from './arc.ts'
 import { difficultyScale, type Setup, type Kit } from './story.ts'
 import { Fall } from './fall.ts'
@@ -118,6 +119,9 @@ export const descriptions = {
 export class Battle {
   fall?: Fall
   arc?: Arc
+  get chai() {
+    return this.arc instanceof ChaiOps ? this.arc : undefined
+  }
   kit: Kit = 'Vanguard'
   dodgeWait = 0
   private dodgeTime = 0
@@ -322,6 +326,7 @@ export class Battle {
     }
     const setup = typeof campaign === 'boolean' ? undefined : campaign
     if (campaign === true || setup?.chapter === 1) this.fall = new Fall(this, add)
+    else if (setup?.meme) this.arc = new ChaiOps(this, setup, add)
     else if (setup?.chapter) this.arc = new Arc(this, setup, add)
     if (setup) {
       this.kit = setup.kit

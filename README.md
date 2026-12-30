@@ -2,6 +2,17 @@
 
 [Play RIFTWAKE in a browser](https://riftwake-breakwater.cometpartridge64.chatgpt.site)
 
+## [Meme Ops · Chai Crisis](https://riftwake-breakwater.cometpartridge64.chatgpt.site/#meme-ops)
+
+Choose **Meme Ops → Play parody** for a separate comedy mission. The PM gives orders through a fictional, text-only group chat. Pluspur and Minusgarh both want the Moon’s last samosa. Their attack drones are heading for Chai One, but the captains’ magnets are pulling their flagships together.
+
+Defend the carrier and tap **Rishta** (X) when the heart turns pink. A ceasefire turns into a wedding. Choose a job for the fleet.
+
+- **Chai Express** sends Kestrel through three moving rings. The first is tracked automatically. Tap each new ingredient or press T. Boost after the turn.
+- **Mute the family group** pits your fleet against three waves of reply-all bots. Select All Wings and tap a bot to focus fire. Use **Mute** (X) once to clear hostile shots and buy eight quiet seconds. Try saving it for the Admin.
+
+Check **Stickers** for four original illustrated memes. Win both routes to collect their stickers. Make the match in the last two seconds and win either route for the extra selfie sticker. Your browser saves these independently of campaign progress and Breakwater records.
+
 ## Campaign · The Sanctuary signal
 
 The four chapters follow Ark Royal across a fourteen-year gap. Start with **The Fall** for the full story or open **Chapters** to choose any mission. Replaying a chapter can change later events. This browser keeps your most recent choices, completed chapters, medals and discovered endings. A victory in the original chapter carries over.

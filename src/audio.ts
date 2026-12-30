@@ -98,6 +98,16 @@ export class AudioBus {
       this.tone(152, 23, 2.3, 0.95, 'triangle', 2.75)
       this.tone(1200, 90, 1.5, 0.13, 'triangle', 2.85)
     }
+    if (name === 'shaadi') {
+      for (const [i, hz] of [523, 659, 784, 1047, 988, 784, 1047].entries()) {
+        this.tone(hz, hz * 1.015, i === 6 ? 0.7 : 0.2, 0.16, 'triangle', i * 0.115)
+        if (!(i % 2)) this.tone(174, 63, 0.19, 0.25, 'sine', i * 0.115)
+      }
+    }
+    if (name === 'oops') {
+      for (const [i, hz] of [392, 330, 277, 220].entries())
+        this.tone(hz, hz * 0.84, 0.45, 0.19, 'triangle', i * 0.22)
+    }
     if (name === 'click') this.tone(610, 960, 0.13, 0.088)
     if (name === 'alert' || name === 'breach') {
       this.tone(560, 440, 0.37, 0.17)

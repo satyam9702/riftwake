@@ -17,6 +17,7 @@ export interface Progress {
 }
 export type Setup = {
   chapter: Chapter | 0
+  meme?: boolean
   difficulty: Difficulty
   kit: Kit
   progress: Progress

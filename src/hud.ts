@@ -80,6 +80,38 @@ export class HUD {
     } else c.arc(x, y, r, 0, 2 * Math.PI)
     c.stroke()
   }
+  private magnet(b: Battle, v: View) {
+    const m = b.chai
+    if (!m || m.phase !== 'magnet') return
+    const [a, z] = m.convoy.map((s) => v.project(s.pos))
+    if (a.back || z.back) return
+    const c = this.ctx
+    const pink = m.pulse ? '#ff4f8c' : '#b3dfff'
+    c.save()
+    c.strokeStyle = pink
+    c.lineWidth = 2
+    c.setLineDash([4, 7])
+    c.lineDashOffset = -b.time * 27
+    c.beginPath()
+    c.moveTo(a.x, a.y)
+    c.lineTo(z.x, z.y)
+    c.stroke()
+    c.setLineDash([])
+    c.translate((a.x + z.x) / 2, (a.y + z.y) / 2)
+    const scale = (innerHeight < 500 ? 0.72 : 1) * (m.pulse ? 1.2 + 0.11 * Math.sin(b.time * 7) : 0.82)
+    c.scale(scale, scale)
+    c.shadowColor = pink
+    c.shadowBlur = m.pulse ? 14 : 5
+    c.fillStyle = m.pulse ? pink : '#112135'
+    c.beginPath()
+    c.moveTo(0, 14)
+    c.bezierCurveTo(-33, -5, -11, -23, 0, -10)
+    c.bezierCurveTo(11, -23, 33, -5, 0, 14)
+    c.fill()
+    c.strokeStyle = m.pulse ? '#fff' : pink
+    c.stroke()
+    c.restore()
+  }
   private route(b: Battle, v: View, w: Wing) {
     const c = this.ctx,
       order = b.orders[w]
@@ -152,7 +184,10 @@ export class HUD {
     el('return').hidden = f?.phase === 'rally' || !!arc?.flying
     el('cycle').hidden = f?.phase === 'rally' || !!arc?.flying
     const emp = el<HTMLButtonElement>('pulse')
-    emp.hidden = f?.phase !== 'rescue' && arc?.phase !== 'escort'
+    emp.hidden =
+      f?.phase !== 'rescue' && arc?.phase !== 'escort' && arc?.phase !== 'magnet' && arc?.phase !== 'spam'
+    emp.classList.toggle('rishta', arc?.phase === 'magnet')
+    if (b.chai && !emp.hidden && emp.textContent !== b.chai.ability) emp.textContent = b.chai.ability
     emp.disabled = !mission?.pulse
     if (arc?.phase === 'escort') {
       const [left, right] = arc.convoy.map((s) =>
@@ -276,6 +311,7 @@ export class HUD {
     c.save()
     c.shadowColor = '#02111e'
     c.shadowBlur = 3
+    this.magnet(b, v)
     if (!p) for (const wing of this.all ? groups : [w]) this.route(b, v, wing)
     const order = b.orders[w]
     const marking = 'target' in order ? order.target : undefined
@@ -357,9 +393,11 @@ export class HUD {
       if (tag) {
         let text =
           s === b.carrier
-            ? b.fall
-              ? 'ARK ROYAL'
-              : 'CARRIER'
+            ? b.chai
+              ? 'CHAI ONE'
+              : b.fall
+                ? 'ARK ROYAL'
+                : 'CARRIER'
             : isGen
               ? small
                 ? 'GEN ' + s.name.at(-1)
