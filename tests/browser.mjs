@@ -52,7 +52,11 @@ async function scenario(mobile) {
     await p.evaluate(async () => {
       const { Battle } = await import('/src/battle.ts'),
         step = Battle.prototype.step
+      let flightTicks = 0
       Battle.prototype.step = function (c) {
+        // Slow the live cockpit sequence so the test ship survives while
+        // software WebGL reads the frame and Playwright locates three fingers.
+        if (this.pilot && ++flightTicks % 5 !== 0) return
         window.testSession = this
         if (c.fire) window.sawFire = true
         if (Math.abs(c.x) > 0.1) window.sawSteer = true
@@ -63,7 +67,8 @@ async function scenario(mobile) {
     await click('[data-action=battle]')
     await click('#launch')
     await wait('#cinematic')
-    await click('[data-action=skip]')
+    // The short briefing can end before the next touch frame on software WebGL.
+    await p.evaluate(() => document.querySelector('[data-action=skip]').click())
     await wait('#dock')
     await p.waitForFunction(() => !!window.testSession)
     progress('deployed')
@@ -90,7 +95,7 @@ async function scenario(mobile) {
     if (mobile) await click('#track')
     else await p.keyboard.press('t')
     await p.waitForFunction(() => window.testSession.tracking)
-    await p.waitForTimeout(1300)
+    await p.waitForTimeout(650)
     await ss('flight')
     if (mobile) {
       const center = async (selector) => {
@@ -138,7 +143,8 @@ async function scenario(mobile) {
     await click('#hud [data-action=settings]')
     await click('[data-action=restart]')
     await click('#modal [data-action=launch]')
-    await click('[data-action=skip]')
+    // The short briefing can end before the next touch frame on software WebGL.
+    await p.evaluate(() => document.querySelector('[data-action=skip]').click())
     await wait('#dock')
     await p.waitForFunction(() => !window.testSession.pilot && window.testSession.time < 5)
     // Run the live simulation at full speed between draw calls to verify both endings.
@@ -156,7 +162,8 @@ async function scenario(mobile) {
     await ss('report')
     assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('riftwake-v1')).stats.battles), 1)
     await click('#modal [data-action=launch]')
-    await click('[data-action=skip]')
+    // The short briefing can end before the next touch frame on software WebGL.
+    await p.evaluate(() => document.querySelector('[data-action=skip]').click())
     await wait('#dock')
     await click('#hud [data-action=settings]')
     await click('[data-action=quit]')

@@ -1,3 +1,17 @@
+import { chart } from './chart.ts'
+import {
+  transmission,
+  bitCount,
+  chapters,
+  num,
+  freshProgress,
+  kits,
+  record,
+  restoreProgress,
+  type Chapter,
+  type Difficulty,
+  type Kit,
+} from './story.ts'
 import { opening, endings, type Outcome } from './fall.ts'
 import { steering } from './controls.ts'
 import { descriptions, Battle, Ship, STEP, groups, neutral, clamp, type Wing } from './battle.ts'
@@ -21,6 +35,13 @@ const overlay = el<HTMLCanvasElement>('overlay'),
 const $ = (s: string) => document.querySelector<HTMLButtonElement>(s)!
 type Stats = { best: number; wins: number; battles: number; damage: number; lost: number }
 const saved = {
+  progress: freshProgress(),
+  difficulty: 'Standard' as Difficulty,
+  kit: 'Vanguard' as Kit,
+  inverted: false,
+  mouseSteer: true,
+  follow: false,
+  leftHand: false,
   volume: 56,
   mute: false,
   quality: 'Auto',
@@ -34,12 +55,19 @@ const saved = {
 try {
   Object.assign(saved, JSON.parse(localStorage.getItem('riftwake-v1') || '{}'))
 } catch {}
+saved.progress = restoreProgress(saved.progress, saved.outcome)
+if (!Object.hasOwn(kits, saved.kit) || (!saved.progress.medals && saved.kit === 'Echo'))
+  saved.kit = 'Vanguard'
+if (!['Story', 'Standard', 'Ace'].includes(saved.difficulty)) saved.difficulty = 'Standard'
+document.body.classList.toggle('lefty', saved.leftHand)
 function store() {
   try {
     localStorage.setItem('riftwake-v1', JSON.stringify(saved))
   } catch {}
 }
-let story = true
+let story = true,
+  chapter: Chapter = saved.progress.next,
+  preview: Chapter = chapter
 function chooseStory(useStory: boolean) {
   story = useStory
   for (const button of document.querySelectorAll('#missions button'))
@@ -47,24 +75,33 @@ function chooseStory(useStory: boolean) {
       'aria-pressed',
       String(button.getAttribute('data-action') === (story ? 'story' : 'battle')),
     )
-  el('chapter').textContent = story ? 'Chapter 01' : 'Skirmish'
-  el('duration').textContent = story ? '1–2 min' : '5–8 min'
-  $('#brief h1').innerHTML = story ? 'The <strong>Fall</strong>' : 'Operation<br><strong>Breakwater</strong>'
+  const mission = chapters[chapter - 1]
+  el('chapter').textContent = story ? 'Chapter ' + num(chapter) + ' / 04' : 'Skirmish'
+  el('duration').textContent = story ? mission.duration : '5–8 min'
+  const [first, last] = mission.name.split(' ')
+  $('#brief h1').innerHTML = story
+    ? first + ' <strong>' + last + '</strong>'
+    : 'Operation<br><strong>Breakwater</strong>'
   $('#brief p').textContent = story
-    ? 'Earth has fallen. Carry the jump codes to Ark Royal before the invasion fleet cuts off your escape.'
+    ? mission.brief
     : 'Break the enemy blockade and destroy the dreadnought. Keep your carrier alive.'
   $('.place div').innerHTML = story
-    ? '<small>Sol  /  2187</small>Earth orbit'
+    ? '<small>' + mission.year + '</small>' + mission.zone
     : '<small>Sector 07</small>Vesper Reach'
-  el('record').textContent =
-    story && saved.outcome
-      ? 'Last crossing  /  Valkyrie ' +
-        { left: 'left behind', lost: 'lost', rescued: 'rescued' }[saved.outcome]
-      : ''
+  el('chartLink').hidden = !story
+  const support =
+    story && chapter > 1
+      ? Number(saved.progress.outcome === 'rescued') +
+        Number(chapter === 3 && saved.progress.route === 'open')
+      : 0
+  $('#manifest .ships span:nth-child(2) b').textContent = String(2 + support)
+  el('record').textContent = saved.kit + '   /   ' + saved.difficulty + '   ·   Change loadout  ›'
   launch.querySelector('span')!.textContent = story
-    ? saved.outcome
+    ? saved.progress.completed & (1 << (chapter - 1))
       ? 'Replay chapter'
-      : 'Start chapter'
+      : chapter === 1
+        ? 'Start chapter'
+        : 'Continue'
     : 'Launch mission'
 }
 chooseStory(true)
@@ -100,6 +137,14 @@ for (let i = 0; i < 48; i++) {
 let v: View,
   b = new Battle(),
   state: 'hangar' | 'menu' | 'intro' | 'battle' | 'outro' | 'report' = 'menu'
+let allWings = false
+function toggleAll(value: boolean) {
+  allWings = hud.all = value
+  el('allWings').setAttribute('aria-pressed', String(value))
+}
+function command(order: Parameters<Battle['command']>[1]) {
+  for (const w of allWings ? groups : [wing]) b.command(w, order)
+}
 let paused = false,
   wing: Wing = 'Alpha',
   chosen: Ship | undefined,
@@ -163,11 +208,12 @@ function pause(value: boolean) {
   clear()
 }
 function setMode(p?: Ship) {
-  if (b.fall?.phase === 'rally' && !p) {
-    hud.notify('Reach Ark Royal to unlock Fleet')
+  if ((b.fall?.phase === 'rally' || b.arc?.flying) && !p) {
+    hud.notify(b.arc ? 'Finish the relay run to unlock Fleet' : 'Reach Ark Royal to unlock Fleet')
     return
   }
   clear()
+  toggleAll(false)
   b.fly(p)
   if (p) {
     el('fireLabel').textContent = saved.autoFire ? 'Auto' : 'Fire'
@@ -184,11 +230,13 @@ function setMode(p?: Ship) {
 }
 function focus(s: Ship) {
   if (!s.alive) return
+  v.followMission = false
   v.point.copy(s.pos)
   v.distance = clamp(s.radius * 12, 335, 910)
 }
 function order(target: Ship) {
   if (!target.alive || !playing()) return
+  if (target === b.dread && b.arc?.phase === 'destroy') target = b.reactor
   if (target === b.reactor && b.shielded) {
     hud.notify('Destroy both shield generators first')
     return
@@ -201,9 +249,9 @@ function order(target: Ship) {
     hud.notify('Tracking · ' + target.name, 1.3)
     return
   }
-  b.command(wing, { type: target.enemy ? 'Attack' : 'Defend', target })
+  command({ type: target.enemy ? 'Attack' : 'Defend', target })
   hud.notify(
-    wing +
+    (allWings ? 'All wings' : wing) +
       (target.enemy ? ' attacking ' : ' defending ') +
       (target === b.dread && b.shielded ? 'shield generators' : target.name),
     2,
@@ -216,6 +264,12 @@ function ready() {
   intro = 0
   acc = 0
   audio.stopOpening()
+  if (b.arc) {
+    b.arc.launch()
+    el('fireLabel').textContent = saved.autoFire ? 'Auto' : 'Fire'
+    el<HTMLInputElement>('thrust').value = String(b.throttle)
+    return
+  }
   if (b.fall) {
     b.fall.launch()
     el('fireLabel').textContent = saved.autoFire ? 'Auto' : 'Fire'
@@ -291,7 +345,7 @@ async function hangar() {
 async function start() {
   if (loading) return
   loading = true
-  if (story) audio.prepareOpening()
+  if (story && chapter === 1) audio.prepareOpening()
   launch.disabled = true
   el('error').textContent = ''
   launch.querySelector('span')!.textContent = 'Deploying…'
@@ -299,26 +353,39 @@ async function start() {
   try {
     await loadFleet()
     el('hangar').hidden = true
-    b = new Battle(story)
+    b = new Battle({
+      chapter: story ? chapter : 0,
+      kit: saved.kit,
+      difficulty: saved.difficulty,
+      progress: { ...saved.progress },
+    })
+    lastRadio = ''
+    toggleAll(false)
     select('Alpha')
     v.reset(b)
     pause(false)
     acc = 0
     outro = 0
-    intro = story ? 17 : 5.4
-    if (story) audio.syncOpening(0, false)
+    intro = b.arc ? 10.5 : story ? 17 : 5.4
+    if (b.fall) audio.syncOpening(0, false)
     state = 'intro'
     b.priority = undefined
     hud.notify('')
     el('hud').hidden = true
     film.hidden = false
     film.classList.toggle('story', story)
-    film.querySelector('small')!.textContent = story ? 'Earth orbit  /  2187' : 'Vesper Reach  /  Sector 07'
-    film.querySelector('h2')!.textContent = story ? 'The Fall' : 'Operation Breakwater'
+    film.querySelector('small')!.textContent = story
+      ? chapters[chapter - 1].zone + '  /  ' + chapters[chapter - 1].year
+      : 'Vesper Reach  /  Sector 07'
+    film.querySelector('h2')!.textContent = story ? chapters[chapter - 1].name : 'Operation Breakwater'
     film.querySelector('button')!.hidden = false
     el('jumpFlash').hidden = true
     film.style.setProperty('--fade', '0')
-    el('cinemaText').innerText = story ? opening[0][2] : 'Protect the carrier. Break the blockade.'
+    el('cinemaText').innerText = b.arc
+      ? b.arc.intro[0]
+      : story
+        ? opening[0][2]
+        : 'Protect the carrier. Break the blockade.'
     menu.hidden = true
     game.hidden = false
     document.body.classList.add('playing')
@@ -339,6 +406,7 @@ async function start() {
   }
 }
 function back() {
+  if (state === 'report' && story && b.result === 'Victory') chapter = saved.progress.next
   state = 'menu'
   audio.stopOpening()
   chooseStory(story)
@@ -369,7 +437,36 @@ function show(kind: string) {
   el('close').hidden = kind === 'report' || kind === 'choice'
   const inGame = state !== 'menu'
   let html = ''
-  if (kind === 'choice') {
+  if (kind === 'chart') {
+    html = chart(saved.progress, preview, saved.difficulty, saved.kit)
+  } else if (kind === 'choice' && b.arc) {
+    const c = b.arc.choice
+    html =
+      '<small>' +
+      chapters[chapter - 1].name +
+      ' / Decision</small><h2 id="modalName">' +
+      c.title +
+      '</h2><p>' +
+      c.text +
+      '</p><div class="choice">' +
+      c.options
+        .map(([name, desc], i) => {
+          const disabled = i === 0 && chapter === 4 && !b.ships.some((s) => s.alive && s.kind === 'fighter')
+          return (
+            '<button data-action="' +
+            (i ? 'second' : 'first') +
+            '" ' +
+            (disabled ? 'disabled' : '') +
+            '><strong>' +
+            name +
+            '</strong><span>' +
+            (disabled ? 'Requires a surviving fighter.' : desc) +
+            '</span></button>'
+          )
+        })
+        .join('') +
+      '</div>'
+  } else if (kind === 'choice') {
     html =
       '<small>Distress call  /  Valkyrie</small><h2 id="modalName">One ship short</h2><p>“Our jump drive is gone, Admiral. Take the civilians. We’ll hold the line.”</p><p>Captain Ilyan has 312 crew aboard. Holding the gate exposes Ark Royal to the next wave.</p><div class="choice">' +
       '<button data-action="rescue"><strong>Rescue Valkyrie</strong><span>Destroy three torpedo boats in 42 seconds. Miss the window and the whole convoy is lost.</span></button>' +
@@ -378,7 +475,7 @@ function show(kind: string) {
     const all = [...b.gens, ...b.systems]
     html =
       '<small>Dreadnought · ' +
-      (b.pilot ? 'Mark for flight' : wing + ' attack order') +
+      (b.pilot ? 'Mark for flight' : (allWings ? 'All wings' : wing) + ' attack order') +
       '</small><h2 id="modalName">Target systems</h2><div class="parts">' +
       all
         .map((part) => {
@@ -393,7 +490,9 @@ function show(kind: string) {
           const detail =
             part.kind === 'generator'
               ? 'Break the hull shield'
-              : descriptions[part.name as keyof typeof descriptions]
+              : part === b.reactor && b.arc
+                ? 'Destroy the Warden'
+                : descriptions[part.name as keyof typeof descriptions]
           return (
             '<button data-target="' +
             part.id +
@@ -427,6 +526,25 @@ function show(kind: string) {
       '<label class="row">Auto-fire plasma<select id="autoFire"><option value="no">Off</option><option value="yes" ' +
       (saved.autoFire ? 'selected' : '') +
       '>On lock</option></select></label>' +
+      (
+        [
+          ['follow', 'Auto-track next target'],
+          ['inverted', 'Invert vertical steering'],
+          ['leftHand', 'Left-handed touch layout'],
+          ['mouseSteer', 'Mouse steering'],
+        ] as const
+      )
+        .map(
+          ([id, name]) =>
+            '<label class="row">' +
+            name +
+            '<select id="' +
+            id +
+            '"><option value="no">Off</option><option value="yes" ' +
+            (saved[id] ? 'selected' : '') +
+            '>On</option></select></label>',
+        )
+        .join('') +
       '<label class="row">Graphics<select id="quality">' +
       ['Auto', 'Performance', 'Cinematic']
         .map((q) => '<option ' + (saved.quality === q ? 'selected' : '') + '>' + q + '</option>')
@@ -447,8 +565,8 @@ function show(kind: string) {
           'Drag / pinch',
           'Pause button',
           'Pilot button',
-          'Left stick',
-          'Left slider',
+          saved.leftHand ? 'Right stick' : 'Left stick',
+          saved.leftHand ? 'Right slider' : 'Left slider',
           'Fire / Missile',
           'Boost',
           'Fleet',
@@ -467,9 +585,19 @@ function show(kind: string) {
         ]
     html =
       '<div class="guide-head"><small>Field manual</small><h2 id="modalName">Controls</h2></div>' +
-      (story
-        ? '<p>Tap Ark Royal or press T to fly home with the codes. After rendezvous, track each jammer and fire, or return to Fleet and order your squadrons to attack. If you attempt a rescue, use EMP (X) once to disable enemy weapons for nine seconds.</p>'
-        : '<p>Stop the bombers, then send all three groups forward. Destroy both generators to breach the dreadnought. Use Systems to target weak points. Every 80 seconds the siege cannon fires. Tap Target conduit during the 20-second charge to send your group or track it in flight.</p>') +
+      (story && chapter !== 1
+        ? '<p>' +
+          chapters[chapter - 1].brief +
+          ' ' +
+          (chapter === 2
+            ? 'Tap each relay or press T. Break tracking to fly manually. Boost on the straights.'
+            : chapter === 3
+              ? 'Tap a ward to assign an escort. Patch repairs and overcharges both ships once.'
+              : 'Target the conduit during a siege charge. Save a fighter for the uplinks.') +
+          '</p>'
+        : story
+          ? '<p>Tap Ark Royal or press T to fly home with the codes. After rendezvous, track each jammer and fire, or return to Fleet and order your squadrons to attack. If you attempt a rescue, use EMP (X) once to disable enemy weapons for nine seconds.</p>'
+          : '<p>Stop the bombers, then send all three groups forward. Destroy both generators to breach the dreadnought. Use Systems to target weak points. Every 80 seconds the siege cannon fires. Tap Target conduit during the 20-second charge to send your group or track it in flight.</p>') +
       '<div class="guide"><section><small>Fleet command</small>' +
       ['Select group', 'Move / attack', 'Orbit / zoom', 'Tactical pause', 'Pilot fighter']
         .map((k, i) => row(k, nav[i]))
@@ -483,8 +611,48 @@ function show(kind: string) {
       (touch
         ? 'Tap an enemy to track it. Move the stick to disengage. Drag two fingers to pan in command. Double-tap a squadron card to focus.'
         : 'T toggles tracking. Arrows override tracking. Shift-drag to pan. Press a squadron number twice to focus. E engages, D defends, G regroups and C resets the fleet view. X opens Systems.') +
-      ' Enable auto-fire in Settings to fire plasma on lock.</p>' +
+      (touch
+        ? ' Next cycles targets. Dodge breaks incoming missile locks. All wings sends an order to every group.'
+        : ' Q cycles targets. R dodges toward your turn. B toggles brakes. 4 selects all wings.') +
+      ' Settings include auto-fire and auto-tracking.</p>' +
       actions(button(previous === 'settings' ? 'settings' : 'close', 'Got it', true))
+  } else if (kind === 'report' && b.arc) {
+    const m = b.arc,
+      won = b.result === 'Victory',
+      mission = chapters[chapter - 1]
+    html =
+      '<small>Chapter ' +
+      num(chapter) +
+      '  /  ' +
+      mission.name +
+      '</small><h2 id="modalName">' +
+      (won
+        ? chapter === 4
+          ? m.ending === 'home'
+            ? 'A new dawn'
+            : 'Far from home'
+          : 'Signal clear'
+        : 'Signal lost') +
+      '</h2><p>' +
+      (won ? m.endingText : m.reason) +
+      '</p>' +
+      (won
+        ? (chapter === 2
+            ? row('Relay time', timestamp(m.raceTime))
+            : chapter === 3
+              ? row('Hospital ships saved', m.saved + ' / 2')
+              : row('Siege shots stopped', String(b.interrupts))) +
+          row('✦ ' + mission.badge, m.medal ? 'Medal earned' : mission.medal)
+        : '') +
+      (won && chapter === 4
+        ? row('Endings discovered', bitCount(saved.progress.endings) + ' / 2')
+        : row('Flight time', timestamp(b.time))) +
+      actions(
+        won && chapter < 4
+          ? button('next', 'Next chapter', true)
+          : button('launch', won ? 'Replay' : 'Retry', true),
+        button('menu', 'Main menu'),
+      )
   } else if (kind === 'report' && b.fall) {
     const f = b.fall,
       win = b.result === 'Victory' && f.outcome
@@ -500,7 +668,10 @@ function show(kind: string) {
         : '') +
       row('Time in orbit', timestamp(b.time)) +
       (win ? row('Transmission origin', 'Earth · 2201') : '') +
-      actions(button('launch', win ? 'Replay chapter' : 'Try again', true), button('menu', 'Main menu'))
+      actions(
+        button(win ? 'next' : 'launch', win ? 'Next chapter' : 'Try again', true),
+        button('menu', 'Main menu'),
+      )
   } else if (kind === 'report') {
     const loss = b.ships.filter((s) => !s.alive && !s.enemy).length,
       st = saved.stats
@@ -534,8 +705,41 @@ function show(kind: string) {
         button(kind === 'quit' ? 'menu' : 'launch', kind === 'quit' ? 'End mission' : 'Restart', true),
       )
   }
+  if (kind === 'report' && echoUnlocked)
+    html = html.replace(
+      '<div class="actions">',
+      '<div class="earned">✦ Echo fighter unlocked · Select in Chapters</div><div class="actions">',
+    )
   el('modalContent').innerHTML = html
+  modal.querySelector('section')!.scrollTop = 0
+  if (kind === 'chart') {
+    if (!story) {
+      modal.querySelector('.chart')!.classList.add('skirmish')
+      modal.querySelector('.chart .primary')!.textContent = 'Launch Breakwater'
+      modal.querySelector('.briefing p')!.textContent = 'Destroy the dreadnought. Keep Ark Royal safe.'
+      modal.querySelector('.mapart strong')!.textContent = 'Vesper Reach'
+      modal.querySelector('.mapart small')!.textContent = 'Breakwater'
+    }
+    el<HTMLSelectElement>('level').onchange = (e) => {
+      saved.difficulty = (e.target as HTMLSelectElement).value as Difficulty
+      store()
+      chooseStory(story)
+    }
+    el<HTMLSelectElement>('kit').onchange = (e) => {
+      saved.kit = (e.target as HTMLSelectElement).value as Kit
+      el('kitInfo').textContent = kits[saved.kit]
+      store()
+      chooseStory(story)
+    }
+  }
   if (kind === 'settings') {
+    for (const id of ['follow', 'inverted', 'leftHand', 'mouseSteer'] as const) {
+      el<HTMLSelectElement>(id).onchange = (e) => {
+        saved[id] = (e.target as HTMLSelectElement).value === 'yes'
+        document.body.classList.toggle('lefty', saved.leftHand)
+        store()
+      }
+    }
     el<HTMLInputElement>('volume').oninput = (e) => {
       saved.volume = +(e.target as HTMLInputElement).value
       sound()
@@ -564,13 +768,33 @@ function show(kind: string) {
   modal.querySelector<HTMLButtonElement>('button:not([hidden])')?.focus({ preventScroll: true })
 }
 function finish() {
+  echoUnlocked = false
   state = 'outro'
   outro = 0.001
   el('hud').hidden = true
   hud.ctx.clearRect(0, 0, innerWidth, innerHeight)
   clear()
+  if (b.arc) {
+    if (b.result === 'Victory') {
+      const p = saved.progress
+      if (chapter === 2) p.route = b.arc.route
+      if (chapter === 3) p.escorts = b.arc.saved
+      if (chapter === 4) {
+        p.ending = b.arc.ending
+        el('jumpFlash').hidden = false
+      }
+      echoUnlocked = !p.medals && b.arc.medal
+      record(p, chapter, b.arc.medal)
+      store()
+      audio.effect('jump')
+    }
+    return
+  }
   if (b.fall) {
     if (b.result === 'Victory') {
+      saved.progress.outcome = b.fall.outcome
+      echoUnlocked = !saved.progress.medals && b.fall.outcome === 'rescued'
+      record(saved.progress, 1, b.fall.outcome === 'rescued')
       saved.outcome = b.fall.outcome
       store()
       audio.effect('jump')
@@ -589,6 +813,23 @@ function finish() {
   store()
 }
 function action(a: string) {
+  if (a === 'chart' && state === 'menu' && !loading) {
+    preview = chapter
+    show('chart')
+    return
+  }
+  if (a === 'deploy' && dialog === 'chart') {
+    chapter = preview
+    chooseStory(story)
+    void start()
+    return
+  }
+  if (a === 'next' && dialog === 'report') {
+    chapter = saved.progress.next
+    chooseStory(true)
+    void start()
+    return
+  }
   if (a === 'hangar') {
     void hangar()
     return
@@ -606,6 +847,18 @@ function action(a: string) {
     return
   }
   if (dialog === 'choice') {
+    if (b.arc && (a === 'first' || a === 'second')) {
+      b.arc.decide(a === 'first')
+      if (!b.choosing) {
+        closeDialog()
+        if (b.pilot) {
+          toggleAll(false)
+          select(b.pilot.wing!, b.pilot)
+        }
+        acc = 0
+      }
+      return
+    }
     if (a === 'rescue' || a === 'escape') {
       b.fall!.decide(a === 'rescue')
       closeDialog()
@@ -624,6 +877,24 @@ function action(a: string) {
   else if (a === 'close' && dialog !== 'report' && dialog !== 'choice') closeDialog()
   else if (['help', 'settings', 'restart', 'quit'].includes(a)) show(a)
   else if (playing()) {
+    if (a === 'all' && !b.pilot) {
+      toggleAll(!allWings)
+      hud.notify(allWings ? 'All wings · Choose an order' : wing + ' selected', 1.6)
+      return
+    }
+    if (a === 'cycle' && b.pilot) {
+      b.cycle()
+      hud.mouse.x = -1
+      return
+    }
+    if (a === 'dodge' && b.pilot && !paused) {
+      b.dodge(controls.x)
+      return
+    }
+    if ((a === 'systems' || a === 'emp') && b.arc && !b.canSiege) {
+      if (!paused) b.arc.repair()
+      return
+    }
     if ((a === 'systems' || a === 'emp') && b.fall) {
       if (!paused) b.fall.emp()
       return
@@ -644,24 +915,20 @@ function action(a: string) {
         if (s) setMode(s)
       }
       if (a === 'engage' || a === 'regroup' || a === 'defend') {
-        b.command(
-          wing,
+        command(
           a === 'defend'
             ? { type: 'Defend', target: b.carrier }
             : { type: a === 'engage' ? 'Engage' : 'Regroup' },
         )
         hud.notify(
-          wing +
+          (allWings ? 'All wings' : wing) +
             ' · ' +
             { engage: 'Engage nearby enemies', regroup: 'Regroup at carrier', defend: 'Defend carrier' }[a],
           2,
         )
       }
       if (a === 'home') {
-        v.distance = 1040
-        v.yaw = 1.01
-        v.tilt = 0.98
-        v.point.set(0, 0, 62)
+        v.center(b)
       }
       if (a === 'zoomIn' || a === 'zoomOut') {
         if (a === 'zoomIn' && v.distance > 1000 && chosen) v.point.copy(chosen.pos)
@@ -673,6 +940,7 @@ function action(a: string) {
 let lastWing: Wing | undefined,
   lastSelect = 0
 function chooseWing(group: Wing) {
+  toggleAll(false)
   const now = performance.now()
   if (!b.members(group).length) return
   const center = group === lastWing && now - lastSelect < 410
@@ -688,6 +956,12 @@ document.addEventListener('click', (e) => {
   audio.unlock()
   sound()
   audio.effect('click')
+  if (node.dataset.chapter && dialog === 'chart') {
+    chapter = preview = Number(node.dataset.chapter) as Chapter
+    chooseStory(true)
+    show('chart')
+    return
+  }
   if (node.dataset.action) action(node.dataset.action)
   if (state === 'hangar' && node.dataset.paint) {
     choosePaint(node.dataset.paint)
@@ -731,11 +1005,15 @@ window.addEventListener('keydown', (e) => {
   if (k === 'Escape') show('settings')
   if (k === 'Space') action('pause')
   if (b.pilot) {
+    if (k === 'KeyQ') action('cycle')
+    if (k === 'KeyR') action('dodge')
+    if (k === 'KeyB') b.throttle = b.throttle ? 0 : 44
     if (k === 'KeyT') action('track')
     if (k === 'KeyJ') queuedFire = true
     if (k === 'KeyE') queuedMissile = true
     if (k === 'Tab' || k === 'KeyF') setMode()
   } else {
+    if (k === 'Digit4') action('all')
     if (k === 'KeyG') action('regroup')
     if (k === 'KeyD') action('defend')
     if (k === 'KeyE') action('engage')
@@ -773,6 +1051,7 @@ overlay.addEventListener(
     }
     if (!playing() || b.pilot) return
     e.preventDefault()
+    v.followMission = false
     const dest = v.ground(e.clientX, e.clientY)
     if (dest && e.deltaY < 0) v.point.lerp(dest, 0.22)
     v.distance = clamp(v.distance * Math.exp(clamp(e.deltaY, -200, 200) * 0.0015), 120, 2300)
@@ -780,6 +1059,7 @@ overlay.addEventListener(
   { passive: false },
 )
 function pan(dx: number, dy: number) {
+  v.followMission = false
   const scale = (v.distance / innerHeight) * 1.06
   const a = v.yaw,
     sz = dy / Math.max(0.48, Math.sin(v.tilt))
@@ -837,7 +1117,7 @@ overlay.addEventListener('pointermove', (e) => {
   }
   if (!playing()) return
   const { clientX: x, clientY: y } = e
-  if (e.pointerType === 'mouse' && !b.tracking) hud.mouse = { x, y }
+  if (e.pointerType === 'mouse' && !b.tracking && (!b.pilot || saved.mouseSteer)) hud.mouse = { x, y }
   const p = pointers.get(e.pointerId)
   if (!p) return
   const dx = x - p.x,
@@ -907,14 +1187,15 @@ overlay.addEventListener('pointerup', (e) => {
     previousShip = s
     previousTap = now
     if (s.wing && e.button !== 2) {
+      toggleAll(false)
       select(s.wing, s)
       hud.notify(s.name + ' · ' + (s.kind === 'fighter' ? 'Ready to pilot' : 'Frigates selected'), 1.7)
     } else if (s.wing !== wing) order(s)
   } else {
     const point = v.ground(e.clientX, e.clientY)
     if (point) {
-      b.command(wing, { type: 'Move', point })
-      hud.notify(wing + ' · Moving to waypoint', 1.5)
+      command({ type: 'Move', point })
+      hud.notify((allWings ? 'All wings' : wing) + ' · Moving to waypoint', 1.5)
     }
   }
 })
@@ -970,7 +1251,7 @@ function readFlight() {
     y: Number(keys.has('ArrowUp')) - Number(keys.has('ArrowDown')),
   }
   const mouse =
-    hud.mouse.x >= 0 && !b.tracking
+    saved.mouseSteer && hud.mouse.x >= 0 && !b.tracking
       ? steering(
           (hud.mouse.x * 2 - innerWidth) / innerHeight,
           1 - (hud.mouse.y * 2) / innerHeight,
@@ -979,7 +1260,7 @@ function readFlight() {
       : { x: 0, y: 0 }
   const axes = keyboard.x || keyboard.y ? keyboard : stickPointer !== undefined ? joystick : mouse
   controls.x = axes.x
-  controls.y = axes.y
+  controls.y = axes.y * (saved.inverted ? -1 : 1)
   controls.boost = held.has('boost') || keys.has('ShiftLeft') || keys.has('ShiftRight')
   controls.throttle = Number(keys.has('KeyW')) - Number(keys.has('KeyS'))
   controls.autoFire = saved.autoFire
@@ -991,12 +1272,13 @@ function endTransmission() {
   state = 'report'
   show('report')
 }
+let echoUnlocked = false
 let lastRadio = ''
 function frame(now: number) {
   requestAnimationFrame(frame)
   const dt = clamp((now - last) / 1000, 0, 0.45)
   last = now
-  if (story && state === 'intro') audio.syncOpening(17 - intro, rotated() || document.hidden)
+  if (b.fall && state === 'intro') audio.syncOpening(17 - intro, rotated() || document.hidden)
   if (!v || state === 'menu' || state === 'report' || !modal.hidden || rotated()) {
     if (v && rotated() && state !== 'menu') audio.update(false, false, 0)
     return
@@ -1009,7 +1291,11 @@ function frame(now: number) {
   if (state === 'intro') {
     if (document.hidden) return
     intro -= dt
-    if (b.fall) {
+    if (b.arc) {
+      const time = 10.5 - intro
+      el('cinemaText').textContent = b.arc.intro[Math.min(2, Math.floor(time / 3.5))]
+      film.style.setProperty('--fade', String(clamp(time * 1.6, 0, 1)))
+    } else if (b.fall) {
       const time = 17 - intro
       const cue = [...opening].reverse().find((line) => line[0] <= time) ?? opening[0]
       film.querySelector('small')!.textContent = cue[1]
@@ -1022,13 +1308,25 @@ function frame(now: number) {
     const piloting = !!b.pilot
     if (piloting && !paused) readFlight()
     acc += sim
-    while (acc >= STEP && !b.result && b.fall?.phase !== 'choice') {
+    while (acc >= STEP && !b.result && !b.choosing) {
+      const wasTracking = b.tracking && b.priority?.enemy
       b.step(controls)
+      if (
+        saved.follow &&
+        wasTracking &&
+        !b.tracking &&
+        b.pilot &&
+        !b.choosing &&
+        !b.result &&
+        Math.hypot(controls.x, controls.y) < 0.08
+      )
+        b.track()
       queuedFire = queuedMissile = false
       acc -= STEP
     }
-    if (b.fall?.talking && b.fall.radio !== lastRadio) {
-      lastRadio = b.fall.radio
+    const comms = b.arc ?? b.fall
+    if (comms?.talking && comms.radio !== lastRadio) {
+      lastRadio = comms.radio
       audio.effect('radio')
     }
     if (piloting && !b.pilot) clear()
@@ -1040,7 +1338,7 @@ function frame(now: number) {
       v.effect(event, b)
     }
     b.events.length = 0
-    if (b.fall?.phase === 'choice') {
+    if (b.choosing) {
       acc = 0
       show('choice')
       audio.effect('alert')
@@ -1048,15 +1346,21 @@ function frame(now: number) {
     else if (!chosen?.alive) select(b.members(wing).length ? wing : groups.find((g) => b.members(g).length)!)
   } else if (state === 'outro') {
     outro += dt
-    if (b.fall && b.result === 'Victory') {
+    const signalEnding = (!!b.fall || !!b.arc?.ending) && b.result === 'Victory'
+    if (signalEnding) {
       el('jumpFlash').style.opacity = String(
         clamp((outro - 2.75) * 1.35, 0, 1) * clamp((4.65 - outro) * 1.1, 0, 1),
       )
     }
-    if (b.fall && b.result === 'Victory' && outro >= 4.3) {
+    if (signalEnding && outro >= 4.3) {
       el('jumpFlash').hidden = true
       const signal = el('transmission')
       if (signal.hidden) {
+        const [source, quote, signature, reply] = transmission(saved.progress, !!b.arc)
+        signal.querySelector('.signal>small')!.textContent = source
+        signal.querySelector('p')!.textContent = quote
+        signal.querySelector('.decode small')!.textContent = signature
+        signal.querySelector('.decode b')!.textContent = reply
         signal.hidden = false
         audio.update(false, false, 0)
         audio.effect('transmission')
@@ -1064,7 +1368,7 @@ function frame(now: number) {
       if (outro >= 15.5) endTransmission()
       return
     }
-    if (outro >= 3.4 && !(b.fall && b.result === 'Victory')) {
+    if (outro >= 3.4 && !signalEnding) {
       el('jumpFlash').hidden = true
       state = 'report'
       show('report')

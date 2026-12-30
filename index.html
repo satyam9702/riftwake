@@ -99,11 +99,14 @@
           <button class="primary" id="launch" data-action="launch">
             <svg class="filled"><use href="#play" /></svg><span>Launch mission</span>
           </button>
-          <button data-action="help">
+          <button data-action="chart" id="chartLink">
+            <svg><use href="#planet" /></svg>Chapters
+          </button>
+          <button data-action="help" title="Controls" aria-label="Controls">
             <svg><use href="#pad" /></svg>Controls
           </button>
         </div>
-        <div id="record"></div>
+        <button data-action="chart" id="record"></button>
         <div id="error" role="alert"></div>
       </section>
       <footer>
@@ -236,6 +239,7 @@
               <svg><use href="#cross" /></svg></button
             ><button data-action="zoomOut" class="square" aria-label="Zoom out">−</button>
           </div>
+          <button id="allWings" data-action="all" aria-pressed="false">All wings <kbd>4</kbd></button>
           <div id="dock">
             <div id="squadrons" class="actions"></div>
             <div id="commands" class="actions">
@@ -256,6 +260,8 @@
           <button id="track" data-action="track" aria-pressed="false">
             <svg><use href="#cross" /></svg><span>Track</span><kbd>T</kbd>
           </button>
+          <button id="cycle" data-action="cycle">Next <kbd>Q</kbd></button>
+          <button id="dodge" data-action="dodge">Dodge <kbd>R</kbd></button>
           <button id="return" data-action="fleet">Fleet <kbd>Tab</kbd></button>
           <div class="pilotdata hudpanel">
             <small id="pilotName"></small>

@@ -197,6 +197,7 @@ export const atmosphere = new T.ShaderMaterial({
     time: { value: 0 },
     map: { value: null as T.Texture | null },
     intensity: { value: 1 },
+    sector: { value: 0 },
     density: { value: density },
     rich: { value: true },
   },
@@ -206,7 +207,7 @@ export const atmosphere = new T.ShaderMaterial({
     void main(){coord=uv; direction=mat3(modelMatrix)*position;
       gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
     }`,
-  fragmentShader: `uniform sampler2D map;uniform highp sampler3D density;uniform float time,intensity;uniform bool rich;
+  fragmentShader: `uniform sampler2D map;uniform highp sampler3D density;uniform float time,intensity,sector;uniform bool rich;
     varying vec2 coord; varying vec3 direction;
     void main(){
       vec3 col=texture2D(map,coord).rgb;
@@ -226,7 +227,11 @@ export const atmosphere = new T.ShaderMaterial({
         transmittance*=1.-alpha;
         p+=ray*(.63/float(count));
       }
-      gl_FragColor=vec4((col*transmittance+scatter)*intensity,1.);
+      vec3 sky=col*transmittance+scatter;
+      if(sector==2.)sky=mix(sky,sky.brg*vec3(.96,.55,1.34),.53);
+      if(sector==3.)sky=mix(sky,sky.bgr*vec3(1.72,.78,.36),.81);
+      if(sector==4.)sky=sky*vec3(.71,1.38,.95)+scatter*vec3(.0,.33,.22);
+      gl_FragColor=vec4(sky*intensity,1.);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }`,

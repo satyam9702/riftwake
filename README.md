@@ -2,7 +2,15 @@
 
 [Play RIFTWAKE in a browser](https://riftwake-breakwater.cometpartridge64.chatgpt.site)
 
-## Campaign · Chapter 01 · The Fall
+## Campaign · The Sanctuary signal
+
+The four chapters follow Ark Royal across a fourteen-year gap. Start with **The Fall** for the full story or open **Chapters** to choose any mission. Replaying a chapter can change later events. This browser keeps your most recent choices, completed chapters, medals and discovered endings. A victory in the original chapter carries over.
+
+Choose **Story**, **Standard** or **Ace** in the flight plan. Story reduces incoming damage and extends several flight deadlines. Ace increases enemy damage and shortens the relay and siege windows. In Breakwater use **Change loadout** under the launch button.
+
+Choose a fighter before launching. Vanguard is balanced, Wasp trades shields for speed and plasma damage, and Bulwark has stronger shields and heavier missiles. Earn any chapter medal to unlock Echo, with a longer boost and three-second missile cooldown.
+
+### Chapter 01 · The Fall
 
 Earth orbit, 2187. You fly Kestrel and carry the codes that can save 87,000 civilians.
 
@@ -12,6 +20,18 @@ Earth orbit, 2187. You fly Kestrel and carry the codes that can save 87,000 civi
 4. Stay past the jump for an incoming transmission. Your last successful crossing is saved on this browser. Skirmish statistics remain separate.
 
 The radio dialogue is captioned. Sound includes a generated orchestral opening cue, radio effects, combat audio and a procedural score.
+
+### Chapter 02 · Dead Air
+
+Follow the signal through four relays in the Sable Rift. Kestrel starts locked on the first ring. Fly within 70 m, then tap the next relay or press **T**. Boost on straight runs to earn Slipstream in 39 seconds. Decide who gets to hear the message, then shake off the pursuing hunters. A rescued Valkyrie flies cover in this and later chapters.
+
+### Chapter 03 · Night Watch
+
+Protect Mercy and Hope on their 90-second crossing. Tap a hospital ship with a group selected to assign escorts. Select **All wings** and tap a torpedo boat to focus fire. **Patch** or **X** repairs surviving ships once, adds reserve shields and clears incoming fire. Get both through for Guardian. Your earlier transmission affects the first attack and available reinforcements.
+
+### Chapter 04 · Last Light
+
+Break the Warden’s shields. Stop a siege shot for Gatekeeper by targeting the exposed conduit during its countdown. Saving both hospitals gives Ark Royal extra shields. Keep at least one fighter alive to have both final options. Replay to discover the other ending.
 
 ## Skirmish · Operation Breakwater
 
@@ -37,6 +57,7 @@ Turn **Motion blur** off in Settings to keep turns and boosts sharp. The initial
 |---|---|---|
 | Select Alpha, Bravo or Frigates | 1, 2, 3 or click a group | Tap a group |
 | Center on a squadron | Press its number twice or double-click the card | Double-tap the card |
+| Toggle all wings | 4 | All wings |
 | Engage, defend carrier, regroup | E, D, G | Engage, Defend, Regroup |
 | Pick a dreadnought system | X | Systems |
 | Choose a specific fighter | Click a fighter | Tap a fighter |
@@ -50,12 +71,16 @@ Turn **Motion blur** off in Settings to keep turns and boosts sharp. The initial
 | Steer | Mouse position, arrows or A/D for turns | Left stick |
 | Track a target | T or choose a target in Systems | Track, tap an enemy or choose a target in Systems |
 | Release tracking | T or steer with keys | Release or move the stick |
-| Throttle | W and S | Left slider |
+| Cycle targets | Q | Next |
+| Dodge incoming missiles | R while steering left or right | Dodge while steering |
+| Throttle | W and S, B toggles brakes | Throttle slider |
 | Fire plasma | Left button or J | Fire |
 | Launch a guided missile | Right button or E while locked | Missile while locked |
 | Boost | Shift | Boost |
 | Return to command | Tab or F | Fleet |
 | Options | Escape | Gear |
+
+Dodge breaks missile locks, moves the fighter sideways and takes six seconds to recharge. The camera follows the convoy in Night Watch and the attack in Last Light. Pan to take over, or use Center to follow again. Settings include left-handed touch layout, inverted steering, optional mouse steering and automatic target switching after a kill.
 
 Tracking turns the fighter toward the selected enemy and slows it on approach. Boost overrides the speed limit. For automatic plasma fire, set **Auto-fire plasma** to **On lock** in Settings. This option starts off. Missiles always require a manual launch.
 
@@ -73,7 +98,8 @@ Run `npm run standalone` to generate a second distribution at `dist/Riftwake.htm
 - `npm run test:hangar` tests pilot inspection, paint selection and launching a mission from the deck on an emulated touchscreen.
 - `npm run test:cinematic` checks the full asteroid count, shadows, flight and boost in Chromium, including bloom and motion blur when supported.
 - `npm run test:standalone` checks the single-file build with network access disabled. Run `npm run standalone` first.
-- `npm run test:story` verifies the campaign on an emulated touch screen, accelerating portions of combat, then switches back to Breakwater.
+- `npm run test:arc` plays the three additional chapters on an emulated touchscreen and checks decisions, combat commands, final transmissions and saved progress.
+- `npm run test:story` verifies The Fall on an emulated touch screen, accelerating portions of combat, then switches back to Breakwater.
 - `npm run test:browser` starts an isolated Vite server on loopback port 5162 and runs Chromium using Playwright. Set CHROMIUM_PATH if using a different local browser, or use `npx playwright install chromium`. Tests verify keyboard and simultaneous touch input, command handoff, tactical pause, both reports and replay. They accelerate final combat in the test tab. Captures are stored in test-output.
 - To regenerate the fleet with Blender 4.3, run `blender -b -t 2 -P tools/fleet.py`. The generated GLB is already included.
 

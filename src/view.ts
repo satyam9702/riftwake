@@ -1,3 +1,4 @@
+import { Sector, relay } from './sector.ts'
 import { Orbit } from './orbit.ts'
 import { Effects } from './effects.ts'
 import * as T from 'three'
@@ -124,6 +125,7 @@ export class View {
   private particles: Particle[] = []
   private bolts = makeBolts()
   private shield = new T.Mesh(orb, bubble)
+  private sector = new Sector()
   private orbit!: Orbit
   private gate = new T.Group()
   private rocks = new T.Group()
@@ -223,7 +225,7 @@ export class View {
     })
     clouds.wrapS = T.RepeatWrapping
     this.orbit = new Orbit(earth, clouds, this.hulls.get('dreadLod')!, this.hulls.get('dread')!, glow)
-    this.scene.add(this.orbit)
+    this.scene.add(this.orbit, this.sector)
   }
   private asteroids() {
     const seed = T.MathUtils.seededRandom
@@ -293,6 +295,11 @@ export class View {
     )
   }
   private build(s: Ship) {
+    if (s.beacon) {
+      const marker = relay()
+      this.scene.add(marker)
+      return marker
+    }
     const group = new T.Group(),
       model = this.hulls.get(s.kind)?.clone()
     if (model) {
@@ -366,12 +373,31 @@ export class View {
     this.scene.add(group)
     return group
   }
-  reset(b: Battle) {
+  followMission = false
+  center(b: Battle) {
+    const ch = b.arc?.setup.chapter
+    this.followMission = !!b.arc
+    this.yaw = ch === 3 ? 0.16 : ch === 4 ? 0.46 : 1.01
+    this.tilt = ch === 4 ? 0.72 : 0.98
+    this.distance = ch === 3 ? 740 : ch === 4 ? 810 : ch === 2 ? 620 : 1040
     this.point.set(0, 0, 62)
+    this.follow(b)
+  }
+  private follow(b: Battle) {
+    if (!this.followMission || !b.arc) return
+    const arc = b.arc
+    if (arc.phase === 'escort') this.point.set(0, 0, arc.convoy[0].pos.z - 85)
+    else if (arc.setup.chapter === 4)
+      this.point.set(b.dread.pos.x * 0.5, 0, -195 - 240 * T.MathUtils.smoothstep(b.time, 0, 24))
+    else if (arc.phase === 'pursuit') this.point.set(0, 30, -470)
+  }
+  reset(b: Battle) {
+    const chapter = b.arc?.setup.chapter
+    this.gate.position.set(0, 0, chapter === 3 ? -560 : chapter === 4 ? -870 : 806)
+    this.gate.visible = chapter !== 2
+    this.center(b)
     this.focus.copy(this.point)
-    this.yaw = 1.01
-    this.tilt = 0.98
-    this.distance = 1040
+    atmosphere.uniforms.sector.value = chapter ?? 0
     this.shake = 0
     this.targetShip = undefined
     this.transition = 0
@@ -385,7 +411,7 @@ export class View {
     this.ships = b.ships.map((s) => this.modelFor(s))
   }
   private modelFor(s: Ship) {
-    const key = s.kind + s.id
+    const key = (s.beacon ? 'relay' : s.kind) + s.id
     if (!this.pool.has(key)) this.pool.set(key, this.build(s))
     return this.pool.get(key)!
   }
@@ -575,6 +601,27 @@ export class View {
         pos.set(-284 + (t - 13.8) * 18, 65, -296 + (t - 13.8) * 10)
         look.copy(b.fall.pilot.pos).add(vec(0, 5, 35))
       }
+    } else if (b.arc && intro > 0) {
+      const t = 10.5 - intro
+      const chapter = b.arc.setup.chapter
+      if (t < 4.0) {
+        pos.set(-102 + t * 38, 35 + t * 4, 694 - t * 16)
+        look.set(-40, 35, 210)
+      } else {
+        const focus = chapter === 2 ? b.arc.anchors[0] : chapter === 3 ? b.arc.convoy[0] : b.dread
+        pos.copy(focus.pos).add(vec(210 - (t - 4) * 39, 58, chapter === 3 ? 155 : 276))
+        look.copy(focus.pos)
+      }
+    } else if (b.arc && outro > 0 && b.result === 'Victory') {
+      const m = b.arc
+      const focus =
+        m.phase === 'destroy'
+          ? b.dread
+          : m.phase === 'escort'
+            ? m.convoy.find((s) => s.alive)!
+            : (b.pilot ?? b.carrier)
+      look.copy(focus.pos)
+      pos.copy(look).add(vec(90 + outro * 32, 55 + 22 * outro, focus === b.dread ? 296 : 95))
     } else if (outro > 0) {
       const center = b.result === 'Victory' ? b.dread.pos : b.carrier.alive ? this.bounds : b.carrier.pos
       look.copy(center)
@@ -594,6 +641,7 @@ export class View {
       look.set(0, 3.65, -30).applyQuaternion(q).add(p.pos)
       fov = 65 + clamp((p.vel.length() - 80) / 5, 0, 13)
     } else {
+      this.follow(b)
       this.focus.lerp(this.point, 1 - Math.exp(-dt * 5))
       look.copy(this.focus)
       pos
@@ -640,11 +688,21 @@ export class View {
     this.time += simDt
     this.cameraStep(b, dt, intro, outro)
     this.orbit.update(b, this.time, outro)
+    this.sector.update(b.arc?.setup.chapter ?? 0, this.time)
     const jump = b.fall && b.result === 'Victory' ? Math.max(0, outro - 1.2) ** 3 : 0
     this.gate.scale.setScalar(1 + Math.min(1, jump) * 0.65)
     for (const s of b.ships) {
       const g = this.ships[s.id] ?? (this.ships[s.id] = this.modelFor(s))
       g.visible = s.alive
+      if (s.beacon) {
+        g.visible = s.alive && b.arc?.anchors[b.arc.cursor] === s
+        if (g.visible) {
+          g.position.copy(s.pos)
+          g.quaternion.copy(this.camera.quaternion)
+          g.rotateZ(this.time * 0.28)
+        }
+        continue
+      }
       if (s.kind === 'system' || s.kind === 'generator') {
         g.visible = s.alive && b.dread.alive
         if (!g.visible) continue

@@ -11,6 +11,7 @@
     "test:hangar": "node tests/hangar.mjs",
     "test:cinematic": "node tests/cinematic.mjs",
     "test:standalone": "node tests/standalone.mjs",
+    "test:arc": "node tests/arc-browser.mjs",
     "test:story": "node tests/story-browser.mjs",
     "test:browser": "node tests/browser.mjs",
     "standalone": "node tools/standalone.mjs"
